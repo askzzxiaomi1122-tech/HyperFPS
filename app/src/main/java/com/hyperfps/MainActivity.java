@@ -120,10 +120,12 @@ public class MainActivity extends Activity {
         col.addView(new LogoView(this), new LinearLayout.LayoutParams(Ui.dp(this, 240), Ui.dp(this, 140)));
 
         TextView name = Ui.text(this, "HyperFPS", 34, Ui.TEXT, true);
+        name.setGravity(Gravity.CENTER);
         name.setPadding(0, Ui.dp(this, 24), 0, 0);
         col.addView(name);
 
         TextView tag = Ui.text(this, "Unlock higher FPS on HyperOS", 15, Ui.SUB, false);
+        tag.setGravity(Gravity.CENTER);
         tag.setPadding(0, Ui.dp(this, 6), 0, 0);
         col.addView(tag);
 
@@ -314,6 +316,8 @@ public class MainActivity extends Activity {
         l.setGravity(Gravity.CENTER);
         ImageView ic = Ui.icon(this, iconRes, Ui.SUB, 24);
         TextView t = Ui.text(this, label, 11, Ui.SUB, false);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, Ui.dp(this, 2), 0, 0);
         l.addView(ic);
         l.addView(t);
         l.setTag(new View[]{ic, t});
@@ -636,6 +640,7 @@ public class MainActivity extends Activity {
         mid.addView(new LogoView(this), new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 120)));
 
         TextView name = Ui.text(this, "HyperFPS", 28, Ui.TEXT, true);
+        name.setGravity(Gravity.CENTER);
         name.setPadding(0, Ui.dp(this, 18), 0, 0);
         mid.addView(name);
 
@@ -645,6 +650,7 @@ public class MainActivity extends Activity {
         } catch (Throwable ignored) {
         }
         TextView ver = Ui.text(this, "Version " + version, 13, Ui.SUB, false);
+        ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
         mid.addView(ver);
 
@@ -664,6 +670,12 @@ public class MainActivity extends Activity {
             }
         });
         mid.addView(tg, new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 48)));
+
+        TextView madeIn = Ui.text(this, "Made in AskzzNote15", 13, Ui.SUB, false);
+        madeIn.setGravity(Gravity.CENTER);
+        madeIn.setPadding(0, 0, 0, Ui.dp(this, 2));
+        root.addView(madeIn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         TextView made = Ui.text(this, "Made with Claude", 13, Ui.SUB, false);
         made.setGravity(Gravity.CENTER);

@@ -8,7 +8,7 @@ public final class Config {
     public static final String PREFS = "config";
 
     /** Put your Telegram link here. */
-    public static final String TELEGRAM_URL = "https://t.me/";
+    public static final String TELEGRAM_URL = "https://t.me/askzzhypermodule";
 
     // Global keys (must NOT end with ".en", that suffix is reserved for per-app keys)
     public static final String MASTER_EN = "master_enabled";

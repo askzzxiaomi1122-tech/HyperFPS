@@ -78,6 +78,14 @@ final class Ui {
         b.setText(label);
         b.setTextColor(primary ? 0xFFFFFFFF : TEXT);
         b.setBackground(round(c, primary ? ACCENT : CHIP, 24));
+        b.setStateListAnimator(null);
+        b.setElevation(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(c, 48));
+        lp.setMargins(0, dp(c, 4), 0, dp(c, 4));
+        b.setLayoutParams(lp);
         return b;
     }
 
