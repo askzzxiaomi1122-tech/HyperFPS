@@ -79,7 +79,8 @@ final class RootUtil {
     }
 
     static void softRebootNow(final Activity a) {
-        Store.app(a).edit().putBoolean("dirty", false).apply();
+        // commit() (not apply()) so the flag is on disk before the app gets killed by the reboot
+        Store.app(a).edit().putBoolean("dirty", false).commit();
         Toast.makeText(a, "Soft rebooting...", Toast.LENGTH_SHORT).show();
         new Thread(new Runnable() {
             @Override
