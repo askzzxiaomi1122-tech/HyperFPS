@@ -6,6 +6,7 @@ import android.widget.Toast;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 final class RootUtil {
@@ -29,7 +30,7 @@ final class RootUtil {
             BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line;
             while ((line = r.readLine()) != null) sb.append(line).append('\n');
-            if (!p.waitFor(15, TimeUnit.SECONDS)) {
+            if (!p.waitFor(20, TimeUnit.SECONDS)) {
                 p.destroy();
                 return new Result(-1, sb.toString());
             }
@@ -72,10 +73,68 @@ final class RootUtil {
         return su("setprop ctl.restart zygote || killall zygote");
     }
 
-    static Result forceStop(java.util.List<String> packages) {
+    static Result forceStop(List<String> packages) {
         StringBuilder sb = new StringBuilder();
         for (String p : packages) sb.append("am force-stop ").append(p).append("; ");
         return su(sb.toString());
+    }
+
+    /** Frees RAM: kills cached background processes and drops file caches. */
+    static Result boost() {
+        return su("am kill-all; sync; echo 3 > /proc/sys/vm/drop_caches");
+    }
+
+    /**
+     * Locks the system refresh rate range. 0 restores the defaults.
+     * The two AOSP keys are standard; miui_refresh_rate is a Xiaomi key and may do nothing on some builds.
+     */
+    static Result lockRefresh(int hz) {
+        if (hz <= 0) {
+            return su("settings delete system min_refresh_rate; settings delete system peak_refresh_rate; "
+                    + "settings delete secure miui_refresh_rate");
+        }
+        return su("settings put system min_refresh_rate " + hz + "; settings put system peak_refresh_rate " + hz
+                + "; settings put secure miui_refresh_rate " + hz);
+    }
+
+    /** Lists settings and properties that look performance related, so the user can find their ROM's keys. */
+    static Result discoverPerf() {
+        return su("for ns in system secure global; do settings list $ns 2>/dev/null"
+                + " | grep -i -E 'game|perf|turbo|boost|refresh' | sed \"s/^/$ns: /\"; done;"
+                + " echo '--- props ---'; getprop | grep -i -E 'powmode|perf|turbo|gamebooster|refresh'");
+    }
+
+    /** Parses thermal zone lines of the form "type value" and returns {cpu, gpu} in degrees C (-1 if unknown). */
+    static float[] parseTemps(String out) {
+        float cpu = -1;
+        float gpu = -1;
+        for (String line : out.split("\n")) {
+            String[] p = line.trim().split("\\s+");
+            if (p.length < 2) continue;
+            String type = p[0].toLowerCase();
+            float v;
+            try {
+                v = Float.parseFloat(p[p.length - 1]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            if (v > 1000f) v /= 1000f;
+            if (v <= 0f || v > 150f) continue;
+            if (type.contains("cpu")) cpu = Math.max(cpu, v);
+            else if (type.contains("gpu")) gpu = Math.max(gpu, v);
+        }
+        return new float[]{cpu, gpu};
+    }
+
+    private static final String TEMP_CMD =
+            "for z in /sys/class/thermal/thermal_zone*; do echo \"$(cat $z/type 2>/dev/null) $(cat $z/temp 2>/dev/null)\"; done";
+
+    static float[] readTemps(RootShell sh) {
+        return parseTemps(sh.exec(TEMP_CMD));
+    }
+
+    static float[] readTempsOnce() {
+        return parseTemps(su(TEMP_CMD).out);
     }
 
     static void softRebootNow(final Activity a) {

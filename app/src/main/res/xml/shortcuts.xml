@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="soft_reboot"
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_power"
+        android:shortcutShortLabel="@string/sc_reboot"
+        android:shortcutLongLabel="@string/sc_reboot">
+        <intent
+            android:action="com.hyperfps.SOFT_REBOOT"
+            android:targetClass="com.hyperfps.ShortcutActivity"
+            android:targetPackage="com.hyperfps" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="boost"
+        android:enabled="true"
+        android:icon="@drawable/ic_sc_boost"
+        android:shortcutShortLabel="@string/sc_boost"
+        android:shortcutLongLabel="@string/sc_boost">
+        <intent
+            android:action="com.hyperfps.BOOST"
+            android:targetClass="com.hyperfps.ShortcutActivity"
+            android:targetPackage="com.hyperfps" />
+    </shortcut>
+</shortcuts>

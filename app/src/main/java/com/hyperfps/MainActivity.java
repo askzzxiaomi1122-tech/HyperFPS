@@ -1,7 +1,11 @@
 package com.hyperfps;
 
+import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -9,26 +13,37 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextWatcher;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
+import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -47,6 +62,7 @@ public class MainActivity extends Activity {
 
     private static final int REQ_EXPORT = 1001;
     private static final int REQ_IMPORT = 1002;
+    private static final int REQ_NOTIF = 5;
 
     private static class Req {
         TextView status;
@@ -88,6 +104,7 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         cfg = Store.config(this);
         app = Store.app(this);
+        Ui.applyTheme(this);
 
         host = new FrameLayout(this);
         host.setBackgroundColor(Ui.BG);
@@ -378,8 +395,13 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------- home
 
+    private TextView section(String title) {
+        TextView t = Ui.text(this, title.toUpperCase(Locale.ROOT), 12, Ui.ACCENT, true);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), 0, Ui.dp(this, 8));
+        return t;
+    }
+
     private View buildHome() {
-        final Context c = this;
         ScrollView sv = new ScrollView(this);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -388,7 +410,7 @@ public class MainActivity extends Activity {
 
         // pending reboot banner
         pendingBanner = Ui.card(this);
-        pendingBanner.setBackground(Ui.round(this, 0xFF3A2E14, 16));
+        pendingBanner.setBackground(Ui.round(this, Ui.WARN_BG, 16));
         pendingBanner.addView(Ui.text(this, "Settings changed", 15, Ui.WARN, true));
         TextView pbText = Ui.text(this, "Soft reboot to apply the new settings.", 13, Ui.TEXT, false);
         pbText.setPadding(0, 0, 0, Ui.dp(this, 8));
@@ -466,23 +488,33 @@ public class MainActivity extends Activity {
         apps.addView(choose);
         col.addView(apps);
 
-        // thermal
+        // ---- limits
+        col.addView(section("Limits"));
+
         tempView = Ui.text(this, "Battery: --", 13, Ui.SUB, false);
-        col.addView(limitCard("Limit to 60 FPS when hot",
-                "Drops unlocked apps back to 60 FPS while the battery is hot",
+        col.addView(limitCard("Limit when hot",
+                "Drops unlocked apps to 60 FPS while the battery is hot",
                 Config.THERMAL_EN, false,
                 Config.THERMAL_LIMIT, Config.LIMIT_DEFAULT, Config.LIMIT_MIN, Config.LIMIT_MAX,
                 "Limit at ", "°C", tempView));
 
-        // low battery
         levelView = Ui.text(this, "Battery: --", 13, Ui.SUB, false);
-        col.addView(limitCard("Limit to 60 FPS on low battery",
-                "Drops unlocked apps back to 60 FPS when the battery is low and not charging",
+        col.addView(limitCard("Limit on low battery",
+                "Drops unlocked apps to 60 FPS when the battery is low and not charging",
                 Config.LOWBAT_EN, false,
                 Config.LOWBAT_LEVEL, Config.LOWBAT_DEFAULT, Config.LOWBAT_MIN, Config.LOWBAT_MAX,
                 "Limit at or below ", "%", levelView));
 
-        // default fps
+        LinearLayout opts = Ui.card(this);
+        opts.addView(Ui.text(this, "Limit options", 17, Ui.TEXT, true));
+        addSwitch(opts, "Gradual throttling", "Steps down 120 → 90 → 60 as it heats up", Config.GRADUAL_EN, false, true);
+        addSwitch(opts, "Ignore limits while charging", "Keep the full FPS when plugged in", Config.IGNORE_CHARGE, false, true);
+        addSwitch(opts, "Notify when limited", "Post a notification when a game is limited or back to normal", Config.NOTIFY_EN, false, false);
+        col.addView(opts);
+
+        // ---- FPS and display
+        col.addView(section("FPS and display"));
+
         LinearLayout df = Ui.card(this);
         df.addView(Ui.text(this, "Default FPS", 17, Ui.TEXT, true));
         TextView dfSub = Ui.text(this, "Used when you enable a new app", 13, Ui.SUB, false);
@@ -510,7 +542,6 @@ public class MainActivity extends Activity {
         df.addView(chipRow);
         col.addView(df);
 
-        // display info
         LinearLayout di = Ui.card(this);
         di.addView(Ui.text(this, "Display", 17, Ui.TEXT, true));
         TextView diText = Ui.text(this, displayInfo(), 13, Ui.SUB, false);
@@ -518,10 +549,138 @@ public class MainActivity extends Activity {
         di.addView(diText);
         col.addView(di);
 
-        // backup
+        // custom device
+        LinearLayout cd = Ui.card(this);
+        cd.addView(Ui.text(this, "Custom device", 17, Ui.TEXT, true));
+        TextView cdSub = Ui.text(this, "Your own spoof preset. Pick \"Custom\" in an app's settings to use it. Empty fields are left alone.",
+                13, Ui.SUB, false);
+        cdSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 6));
+        cd.addView(cdSub);
+        for (int i = 0; i < Config.CUSTOM_KEYS.length; i++) {
+            cd.addView(field(Config.CUSTOM_LABELS[i], Config.CUSTOM_KEYS[i]));
+        }
+        col.addView(cd);
+
+        // ---- root tools
+        col.addView(section("Root tools"));
+
+        // real FPS overlay
+        LinearLayout ovc = Ui.card(this);
+        LinearLayout ovr = Ui.row(this);
+        LinearLayout ovt = new LinearLayout(this);
+        ovt.setOrientation(LinearLayout.VERTICAL);
+        ovt.addView(Ui.text(this, "Real FPS overlay", 17, Ui.TEXT, true));
+        ovt.addView(Ui.text(this, "Shows the foreground app's real FPS plus CPU, GPU and battery temperatures. Drag it to move.",
+                13, Ui.SUB, false));
+        ovr.addView(ovt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch ovSw = new Switch(this);
+        ovSw.setChecked(OverlayService.running);
+        ovSw.setOnCheckedChangeListener((b, on) -> toggleOverlay(b, on));
+        ovr.addView(ovSw);
+        ovc.addView(ovr);
+        TextView ovHint = Ui.text(this, "Reads SurfaceFlinger as root. The output can differ between ROMs, so it may show -- on some apps.",
+                12, Ui.SUB, false);
+        ovHint.setPadding(0, Ui.dp(this, 8), 0, 0);
+        ovc.addView(ovHint);
+        col.addView(ovc);
+
+        // temperatures
+        LinearLayout tc = Ui.card(this);
+        tc.addView(Ui.text(this, "Temperatures", 17, Ui.TEXT, true));
+        final TextView tcText = Ui.text(this, "Tap Read now to check CPU and GPU temperature.", 13, Ui.SUB, false);
+        tcText.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        tc.addView(tcText);
+        Button tcBtn = Ui.button(this, "Read now", false);
+        tcBtn.setOnClickListener(v -> new Thread(() -> {
+            final float[] t = RootUtil.readTempsOnce();
+            runOnUiThread(() -> tcText.setText(String.format(Locale.US, "CPU %s  ·  GPU %s  ·  Battery %s",
+                    t[0] < 0 ? "--" : String.format(Locale.US, "%.1f°C", t[0]),
+                    t[1] < 0 ? "--" : String.format(Locale.US, "%.1f°C", t[1]),
+                    lastTenths <= 0 ? "--" : String.format(Locale.US, "%.1f°C", lastTenths / 10f))));
+        }).start());
+        tc.addView(tcBtn);
+        col.addView(tc);
+
+        // refresh rate lock
+        LinearLayout rl = Ui.card(this);
+        rl.addView(Ui.text(this, "Lock refresh rate", 17, Ui.TEXT, true));
+        TextView rlSub = Ui.text(this, "Experimental. Forces the whole system to one refresh rate through system settings. Off restores the defaults.",
+                13, Ui.SUB, false);
+        rlSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        rl.addView(rlSub);
+        final int[] lockVals = {0, 60, 90, 120, 144, 165};
+        List<String> lockLabels = new ArrayList<>();
+        lockLabels.add("Off (restore)");
+        for (int i = 1; i < lockVals.length; i++) lockLabels.add(lockVals[i] + " Hz");
+        final Spinner lockSp = new Spinner(this);
+        lockSp.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, lockLabels));
+        lockSp.setSelection(Math.min(app.getInt("lock", 0), lockVals.length - 1));
+        rl.addView(lockSp);
+        Button rlBtn = Ui.button(this, "Apply", false);
+        rlBtn.setOnClickListener(v -> {
+            final int pos = lockSp.getSelectedItemPosition();
+            app.edit().putInt("lock", pos).apply();
+            new Thread(() -> {
+                final RootUtil.Result r = RootUtil.lockRefresh(lockVals[pos]);
+                runOnUiThread(() -> Toast.makeText(this,
+                        r.code == 0 ? (pos == 0 ? "Restored" : "Locked to " + lockVals[pos] + " Hz") : "Failed. Is root granted?",
+                        Toast.LENGTH_SHORT).show());
+            }).start();
+        });
+        rl.addView(rlBtn);
+        col.addView(rl);
+
+        // performance mode (custom commands)
+        LinearLayout pm = Ui.card(this);
+        LinearLayout pmr = Ui.row(this);
+        LinearLayout pmt = new LinearLayout(this);
+        pmt.setOrientation(LinearLayout.VERTICAL);
+        pmt.addView(Ui.text(this, "Performance mode", 17, Ui.TEXT, true));
+        pmt.addView(Ui.text(this, "Runs your own root commands to turn a performance mode (like Game Turbo's) on or off.",
+                13, Ui.SUB, false));
+        pmr.addView(pmt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch pmSw = new Switch(this);
+        pmSw.setChecked(app.getBoolean("perf_state", false));
+        pmSw.setOnCheckedChangeListener((b, on) -> togglePerf(b, on));
+        pmr.addView(pmSw);
+        pm.addView(pmr);
+        TextView pmHint = Ui.text(this, "There's no verified public setting for Game Turbo, so use Find to see what your ROM exposes, then set the commands.",
+                12, Ui.SUB, false);
+        pmHint.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 4));
+        pm.addView(pmHint);
+        LinearLayout pmBtns = new LinearLayout(this);
+        pmBtns.setOrientation(LinearLayout.HORIZONTAL);
+        Button pmEdit = Ui.button(this, "Set commands", false);
+        pmEdit.setOnClickListener(v -> editPerfCommands());
+        pmBtns.addView(pmEdit, halfParams(true));
+        Button pmFind = Ui.button(this, "Find", false);
+        pmFind.setOnClickListener(v -> findPerfSettings());
+        pmBtns.addView(pmFind, halfParams(false));
+        pm.addView(pmBtns);
+        col.addView(pm);
+
+        // boost
+        LinearLayout bo = Ui.card(this);
+        bo.addView(Ui.text(this, "Boost", 17, Ui.TEXT, true));
+        TextView boSub = Ui.text(this, "Closes background apps and frees RAM before you play. Also in the icon's long-press menu.",
+                13, Ui.SUB, false);
+        boSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        bo.addView(boSub);
+        Button boBtn = Ui.button(this, "Boost now", false);
+        boBtn.setOnClickListener(v -> new Thread(() -> {
+            final RootUtil.Result r = RootUtil.boost();
+            runOnUiThread(() -> Toast.makeText(this, r.code == 0 ? "Boost done" : "Boost failed. Is root granted?",
+                    Toast.LENGTH_SHORT).show());
+        }).start());
+        bo.addView(boBtn);
+        col.addView(bo);
+
+        // ---- data
+        col.addView(section("Data and tools"));
+
         LinearLayout bk = Ui.card(this);
         bk.addView(Ui.text(this, "Backup", 17, Ui.TEXT, true));
-        TextView bkSub = Ui.text(this, "Save your settings to a file, or restore them from one", 13, Ui.SUB, false);
+        TextView bkSub = Ui.text(this, "Save your settings to a file, or restore them from a file or a shared config", 13, Ui.SUB, false);
         bkSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 10));
         bk.addView(bkSub);
         LinearLayout bkRow = new LinearLayout(this);
@@ -533,9 +692,11 @@ public class MainActivity extends Activity {
         imp.setOnClickListener(v -> startImport());
         bkRow.addView(imp, halfParams(false));
         bk.addView(bkRow);
+        Button clip = Ui.button(this, "Import from clipboard", false);
+        clip.setOnClickListener(v -> importFromClipboard());
+        bk.addView(clip);
         col.addView(bk);
 
-        // tools
         LinearLayout tools = Ui.card(this);
         tools.addView(Ui.text(this, "Tools", 17, Ui.TEXT, true));
         TextView toolsSub = Ui.text(this,
@@ -550,6 +711,35 @@ public class MainActivity extends Activity {
         tools.addView(sr);
         col.addView(tools);
 
+        // appearance
+        LinearLayout ap = Ui.card(this);
+        ap.addView(Ui.text(this, "Appearance", 17, Ui.TEXT, true));
+        TextView apSub = Ui.text(this, "Theme", 13, Ui.SUB, false);
+        apSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 10));
+        ap.addView(apSub);
+        LinearLayout apRow = new LinearLayout(this);
+        apRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] apNames = {"System", "Dark", "Light"};
+        final TextView[] apChips = new TextView[apNames.length];
+        int curTheme = app.getInt("theme", 0);
+        for (int i = 0; i < apNames.length; i++) {
+            final int idx = i;
+            TextView chip = Ui.text(this, apNames[i], 13, Ui.SUB, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
+            chip.setOnClickListener(v -> {
+                app.edit().putInt("theme", idx).commit();
+                recreate();
+            });
+            apChips[i] = chip;
+            apRow.addView(chip, cp);
+        }
+        paintChipsIdx(apChips, curTheme);
+        ap.addView(apRow);
+        col.addView(ap);
+
         return sv;
     }
 
@@ -557,6 +747,50 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
         lp.setMargins(first ? 0 : Ui.dp(this, 4), Ui.dp(this, 4), first ? Ui.dp(this, 4) : 0, Ui.dp(this, 4));
         return lp;
+    }
+
+    /** A labelled switch row that stores a boolean setting. */
+    private void addSwitch(LinearLayout card, String title, String sub, final String key, boolean def, final boolean dirty) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(0, Ui.dp(this, 12), 0, 0);
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.addView(Ui.text(this, title, 15, Ui.TEXT, true));
+        t.addView(Ui.text(this, sub, 12, Ui.SUB, false));
+        r.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(cfg.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((b, on) -> {
+            cfg.edit().putBoolean(key, on).apply();
+            if (dirty) markDirty();
+            if (on && Config.NOTIFY_EN.equals(key)) requestNotifPerm();
+        });
+        r.addView(sw);
+        card.addView(r);
+    }
+
+    /** A text field that stores a string setting as you type. */
+    private EditText field(String label, final String key) {
+        EditText et = new EditText(this);
+        et.setHint(label);
+        et.setHintTextColor(Ui.SUB);
+        et.setTextColor(Ui.TEXT);
+        et.setSingleLine(true);
+        et.setText(cfg.getString(key, ""));
+        et.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
+        et.setBackground(Ui.round(this, Ui.CHIP, 12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, Ui.dp(this, 6), 0, 0);
+        et.setLayoutParams(lp);
+        et.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void afterTextChanged(Editable s) {
+                cfg.edit().putString(key, s.toString().trim()).apply();
+            }
+        });
+        return et;
     }
 
     /** A card with an on/off switch and a slider that stores an int setting. */
@@ -629,6 +863,111 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ------------------------------------------------------------ root features
+
+    private void requestNotifPerm() {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        }
+    }
+
+    private void toggleOverlay(android.widget.CompoundButton b, boolean on) {
+        if (!on) {
+            stopService(new Intent(this, OverlayService.class));
+            return;
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            b.setChecked(false);
+            Toast.makeText(this, "Allow \"Display over other apps\" for HyperFPS, then turn this on again.",
+                    Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        requestNotifPerm();
+        startForegroundService(new Intent(this, OverlayService.class));
+    }
+
+    private void togglePerf(final android.widget.CompoundButton b, final boolean on) {
+        final String cmd = app.getString(on ? "perf_on" : "perf_off", "").trim();
+        if (cmd.isEmpty()) {
+            b.setOnCheckedChangeListener(null);
+            b.setChecked(!on);
+            b.setOnCheckedChangeListener((x, v) -> togglePerf(x, v));
+            Toast.makeText(this, "Set the " + (on ? "on" : "off") + " command first", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            final RootUtil.Result r = RootUtil.su(cmd);
+            runOnUiThread(() -> {
+                if (r.code == 0) {
+                    app.edit().putBoolean("perf_state", on).apply();
+                    Toast.makeText(this, on ? "Performance mode on" : "Performance mode off", Toast.LENGTH_SHORT).show();
+                } else {
+                    b.setOnCheckedChangeListener(null);
+                    b.setChecked(!on);
+                    b.setOnCheckedChangeListener((x, v) -> togglePerf(x, v));
+                    Toast.makeText(this, "Command failed (exit " + r.code + ")", Toast.LENGTH_LONG).show();
+                }
+            });
+        }).start();
+    }
+
+    private void editPerfCommands() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
+
+        TextView l1 = new TextView(this);
+        l1.setText("Command to turn ON (runs as root)");
+        box.addView(l1);
+        final EditText on = new EditText(this);
+        on.setText(app.getString("perf_on", ""));
+        on.setHint("e.g. settings put system some_key 1");
+        box.addView(on);
+
+        TextView l2 = new TextView(this);
+        l2.setText("Command to turn OFF");
+        l2.setPadding(0, Ui.dp(this, 12), 0, 0);
+        box.addView(l2);
+        final EditText off = new EditText(this);
+        off.setText(app.getString("perf_off", ""));
+        off.setHint("e.g. settings put system some_key 0");
+        box.addView(off);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Performance mode commands")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> app.edit()
+                        .putString("perf_on", on.getText().toString().trim())
+                        .putString("perf_off", off.getText().toString().trim())
+                        .apply())
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void findPerfSettings() {
+        Toast.makeText(this, "Searching...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final RootUtil.Result r = RootUtil.discoverPerf();
+            runOnUiThread(() -> {
+                ScrollView sv = new ScrollView(this);
+                TextView t = new TextView(this);
+                t.setTextIsSelectable(true);
+                t.setTextSize(11);
+                t.setTypeface(android.graphics.Typeface.MONOSPACE);
+                t.setPadding(Ui.dp(this, 20), Ui.dp(this, 12), Ui.dp(this, 20), Ui.dp(this, 12));
+                t.setText(r.out.trim().isEmpty() ? "Nothing found (is root granted?)" : r.out.trim());
+                sv.addView(t);
+                new AlertDialog.Builder(this)
+                        .setTitle("Performance related settings")
+                        .setView(sv)
+                        .setPositiveButton("Close", null)
+                        .show();
+            });
+        }).start();
+    }
+
     // ---------------------------------------------------------------- profiles
 
     /** Highest panel refresh rate, rounded (falls back to 60). */
@@ -678,6 +1017,7 @@ public class MainActivity extends Activity {
         e.putInt(Config.DEFAULT_FPS_KEY, fps);
         e.putBoolean(Config.THERMAL_EN, true);
         e.putInt(Config.THERMAL_LIMIT, limit);
+        e.putBoolean(Config.GRADUAL_EN, p != 0);
         e.putBoolean(Config.LOWBAT_EN, lowOn);
         e.putInt(Config.LOWBAT_LEVEL, lowLevel);
         e.apply();
@@ -722,7 +1062,7 @@ public class MainActivity extends Activity {
             JSONObject s = new JSONObject();
             for (Map.Entry<String, ?> e : cfg.getAll().entrySet()) {
                 Object v = e.getValue();
-                if (v instanceof Boolean || v instanceof Integer) s.put(e.getKey(), v);
+                if (v instanceof Boolean || v instanceof Integer || v instanceof String) s.put(e.getKey(), v);
             }
             root.put("settings", s);
             try (OutputStream os = getContentResolver().openOutputStream(u, "wt")) {
@@ -742,7 +1082,30 @@ public class MainActivity extends Activity {
                 int n;
                 while ((n = is.read(buf)) > 0) bos.write(buf, 0, n);
             }
-            JSONObject root = new JSONObject(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            importJson(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+        } catch (Exception e) {
+            Toast.makeText(this, "Import failed", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importFromClipboard() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData cd = cm.getPrimaryClip();
+            if (cd == null || cd.getItemCount() == 0 || cd.getItemAt(0).getText() == null) {
+                Toast.makeText(this, "Clipboard is empty", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            importJson(cd.getItemAt(0).getText().toString());
+        } catch (Exception e) {
+            Toast.makeText(this, "Import failed", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Applies a HyperFPS backup or shared config. Only known value types are accepted. */
+    private void importJson(String text) {
+        try {
+            JSONObject root = new JSONObject(text);
             JSONObject s = root.optJSONObject("settings");
             if (s == null || !"HyperFPS".equals(root.optString("app"))) {
                 Toast.makeText(this, "Not a HyperFPS backup", Toast.LENGTH_SHORT).show();
@@ -760,6 +1123,9 @@ public class MainActivity extends Activity {
                     count++;
                 } else if (v instanceof Number) {
                     e.putInt(k, ((Number) v).intValue());
+                    count++;
+                } else if (v instanceof String && k.startsWith("custom_") && ((String) v).length() <= 100) {
+                    e.putString(k, (String) v);
                     count++;
                 }
             }
@@ -909,6 +1275,91 @@ public class MainActivity extends Activity {
 
     // ------------------------------------------------------------------ about
 
+    private String currentVersion() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable ignored) {
+            return "1.02";
+        }
+    }
+
+    private static int num(String s) {
+        try {
+            return Integer.parseInt(s.replaceAll("[^0-9]", ""));
+        } catch (Exception e) {
+            return 0;
+        }
+    }
+
+    /** Compares dotted versions like 1.01 and 1.02. Returns -1, 0 or 1. */
+    private static int cmpVersion(String a, String b) {
+        String[] x = a.replaceFirst("^[vV]", "").split("\\.");
+        String[] y = b.replaceFirst("^[vV]", "").split("\\.");
+        for (int i = 0; i < Math.max(x.length, y.length); i++) {
+            int p = i < x.length ? num(x[i]) : 0;
+            int q = i < y.length ? num(y[i]) : 0;
+            if (p != q) return p < q ? -1 : 1;
+        }
+        return 0;
+    }
+
+    private void checkUpdate(final TextView out) {
+        out.setTextColor(Ui.SUB);
+        out.setOnClickListener(null);
+        out.setText("Checking...");
+        new Thread(() -> {
+            String msg = "";
+            String link = null;
+            int color = Ui.SUB;
+            try {
+                HttpURLConnection c = (HttpURLConnection) new URL(
+                        "https://api.github.com/repos/" + Config.REPO + "/releases/latest").openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(8000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                int code = c.getResponseCode();
+                if (code == 404) {
+                    msg = "No release published yet";
+                } else if (code != 200) {
+                    msg = "Can't check right now (HTTP " + code + ")";
+                } else {
+                    StringBuilder sb = new StringBuilder();
+                    try (BufferedReader br = new BufferedReader(new InputStreamReader(c.getInputStream()))) {
+                        String line;
+                        while ((line = br.readLine()) != null) sb.append(line);
+                    }
+                    JSONObject j = new JSONObject(sb.toString());
+                    String tag = j.optString("tag_name");
+                    String cur = currentVersion();
+                    if (!tag.isEmpty() && cmpVersion(cur, tag) < 0) {
+                        msg = "Update available: " + tag + " (tap to open)";
+                        link = j.optString("html_url");
+                        color = Ui.OK;
+                    } else {
+                        msg = "You're up to date (" + cur + ")";
+                    }
+                }
+            } catch (Exception e) {
+                msg = "Can't check right now";
+            }
+            final String m = msg;
+            final String l = link;
+            final int col = color;
+            runOnUiThread(() -> {
+                out.setText(m);
+                out.setTextColor(col);
+                if (l != null && !l.isEmpty()) {
+                    out.setOnClickListener(v -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(l)));
+                        } catch (Throwable ignored) {
+                        }
+                    });
+                }
+            });
+        }).start();
+    }
+
     private View buildAbout() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -927,12 +1378,7 @@ public class MainActivity extends Activity {
         name.setPadding(0, Ui.dp(this, 18), 0, 0);
         mid.addView(name);
 
-        String version = "1.01";
-        try {
-            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Throwable ignored) {
-        }
-        TextView ver = Ui.text(this, "Version " + version, 13, Ui.SUB, false);
+        TextView ver = Ui.text(this, "Version " + currentVersion(), 13, Ui.SUB, false);
         ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
         mid.addView(ver);
@@ -952,7 +1398,15 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Can't open link", Toast.LENGTH_SHORT).show();
             }
         });
-        mid.addView(tg, new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 48)));
+        mid.addView(tg, new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 48)));
+
+        final TextView upd = Ui.text(this, "", 13, Ui.SUB, false);
+        upd.setGravity(Gravity.CENTER);
+        upd.setPadding(0, Ui.dp(this, 6), 0, 0);
+        Button chk = Ui.button(this, "Check for updates", false);
+        chk.setOnClickListener(v -> checkUpdate(upd));
+        mid.addView(chk, new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 48)));
+        mid.addView(upd);
 
         TextView madeIn = Ui.text(this, "Made in AskzzNote15", 13, Ui.SUB, false);
         madeIn.setGravity(Gravity.CENTER);

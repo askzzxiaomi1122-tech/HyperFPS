@@ -33,6 +33,7 @@ public class LogoView extends View {
         float w = getWidth();
         float h = getHeight();
         if (w <= 0 || h <= 0) return;
+        hyperPaint.setColor(Ui.TEXT);
 
         // Base sizes: FPS is a bit larger than Hyper.
         float hyperSize = h * 0.30f;

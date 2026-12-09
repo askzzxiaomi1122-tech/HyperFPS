@@ -1,28 +1,29 @@
-# HyperFPS (LSPosed) v1.01
+# HyperFPS (LSPosed) v1.02
 
 Per-app FPS unlocker for Xiaomi HyperOS, with an in-app UI.
 
 ## Features
 
 - First-run intro, then a requirements check: module active in LSPosed, root access, HyperOS
-- Master on/off switch
-- Per-app unlock: target FPS (60-165), optional device spoof, optional refresh-rate reporting
-- FPS counter overlay (per app)
-- Limit to 60 FPS when the battery is hot (adjustable threshold, live battery temperature)
-- Limit to 60 FPS on low battery (adjustable level, ignored while charging)
-- Profiles: Performance / Balanced / Battery, one tap for all enabled apps
 - Three tabs: Home, Hook Apps (search, All / Games / Enabled filter, per-app settings), About
+- Master on/off switch, also as a Quick Settings tile
+- Per-app unlock: target FPS (60-165), device spoof (presets or your own custom one, including SoC model), refresh-rate reporting, FPS counter
+- Limits: hot (adjustable, optional gradual 120 -> 90 -> 60 steps) and low battery, both overridable per app; optional "ignore limits while charging"; optional notifications
+- Profiles: Performance / Balanced / Battery
+- Real FPS overlay (root): reads the foreground app's SurfaceFlinger layer, plus CPU / GPU / battery temperature
+- Root tools: Boost, lock refresh rate (experimental), performance mode with your own commands, "Find" for performance-related settings
+- Per-app "Last applied" status, "Restart and launch app", share an app's config (import it from the clipboard)
 - Backup / restore settings as a JSON file
-- Default FPS for newly enabled apps, display info, force-stop enabled apps
+- Launcher long-press shortcuts: Soft reboot, Boost
+- Update check against GitHub releases, light / dark / system theme
 - Soft reboot button (top right); also offered after saving an app
 
 ## How it works (per enabled app)
 
 - Sets the window's preferred refresh rate / display mode on every `onResume`
 - Overrides `Surface.setFrameRate` / `SurfaceControl.Transaction.setFrameRate`
-- Optional `Build.*` spoof (ROG Phone 6, S23 Ultra, Pixel 8 Pro, RedMagic 8 Pro)
-- Optional `Display.getRefreshRate` spoof
-- Optional counter: counts the app's own UI frames (Choreographer), so it can't show in apps that draw straight to the screen
+- Optional `Build.*` spoof, `Display.getRefreshRate` spoof, and a Choreographer based counter
+- Sends a small status broadcast back to HyperFPS (last applied FPS, limit notifications)
 
 It cannot push the screen above its real panel maximum.
 
@@ -42,3 +43,9 @@ Open the Actions tab and download the `HyperFPS` artifact (APK).
 2. Open HyperFPS, follow the intro and requirements.
 3. Hook Apps tab -> tap an app, enable it, pick FPS, Save.
 4. Soft reboot (or force-stop the app) to apply.
+
+## Notes
+
+- Device preset values (model, SoC, ...) are from memory. Use "Custom device" if a game doesn't react.
+- No verified public setting exists for Game Turbo's performance mode, so the toggle runs commands you set yourself.
+- The real FPS overlay and refresh lock depend on the ROM's SurfaceFlinger / settings output.

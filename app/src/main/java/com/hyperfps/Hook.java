@@ -21,6 +21,7 @@ import android.widget.TextView;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -36,56 +37,93 @@ public class Hook implements IXposedHookLoadPackage {
 
     /** Per-process state for the app being hooked. */
     private static class State {
+        final String pkg;
         final float target;
         final boolean thermalOn;
+        final boolean gradual;
         final int limit;
         final boolean lowBatOn;
         final int lowLevel;
-        volatile boolean hot;
+        final boolean ignoreCharge;
+        final boolean notify;
+
+        /** 0 = normal, 1 = warm (capped to 90), 2 = hot (capped to 60). */
+        volatile int stage;
         volatile boolean lowBat;
+        volatile boolean charging;
+        volatile float tempC = -1f;
+        volatile int level = -1;
         volatile WeakReference<Activity> current;
         boolean registered;
 
-        State(float target, boolean thermalOn, int limit, boolean lowBatOn, int lowLevel) {
+        State(String pkg, float target, boolean thermalOn, boolean gradual, int limit,
+              boolean lowBatOn, int lowLevel, boolean ignoreCharge, boolean notify) {
+            this.pkg = pkg;
             this.target = target;
             this.thermalOn = thermalOn;
+            this.gradual = gradual;
             this.limit = limit;
             this.lowBatOn = lowBatOn;
             this.lowLevel = lowLevel;
+            this.ignoreCharge = ignoreCharge;
+            this.notify = notify;
         }
 
         /** FPS to enforce right now. */
         float eff() {
-            return ((thermalOn && hot) || (lowBatOn && lowBat)) ? 60f : target;
+            float f = target;
+            if (ignoreCharge && charging) return f;
+            if (lowBatOn && lowBat) f = Math.min(f, 60f);
+            if (thermalOn) {
+                if (stage == 2) f = Math.min(f, 60f);
+                else if (stage == 1) f = Math.min(f, 90f);
+            }
+            return f;
         }
 
-        /** Re-evaluates hot / low-battery from a battery intent. Returns true if the effective state changed. */
+        String reason() {
+            StringBuilder sb = new StringBuilder();
+            if (thermalOn && stage > 0) sb.append(String.format(Locale.US, "hot %.1f°C", tempC));
+            if (lowBatOn && lowBat) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append("battery ").append(level).append("%");
+            }
+            if (ignoreCharge && charging) return "charging";
+            return sb.length() == 0 ? "normal" : sb.toString();
+        }
+
+        /** Re-evaluates the limits from a battery intent. Returns true if the effective FPS changed. */
         boolean update(Intent i) {
             if (i == null) return false;
-            boolean oldHot = hot;
-            boolean oldLow = lowBat;
+            float before = eff();
 
-            if (thermalOn) {
-                int tenths = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
-                if (tenths > 0) {
-                    float c = tenths / 10f;
-                    if (!hot && c >= limit) hot = true;
-                    else if (hot && c <= limit - 2) hot = false;
+            charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+            int lvl = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            if (lvl >= 0 && scale > 0) level = lvl * 100 / scale;
+            int tenths = i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+
+            if (thermalOn && tenths > 0) {
+                float c = tenths / 10f;
+                tempC = c;
+                float hotAt = limit;
+                float warmAt = limit - 3;
+                if (stage == 2 && c > hotAt - 2) {
+                    // stay hot until it cools down a little (hysteresis)
+                } else if (c >= hotAt) {
+                    stage = 2;
+                } else if (gradual && stage >= 1 && c >= warmAt - 2) {
+                    stage = 1;
+                } else if (gradual && c >= warmAt) {
+                    stage = 1;
+                } else {
+                    stage = 0;
                 }
             }
-            if (lowBatOn) {
-                int lvl = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-                boolean charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
-                if (lvl >= 0 && scale > 0) {
-                    lowBat = !charging && (lvl * 100 / scale) <= lowLevel;
-                }
-            }
+            if (lowBatOn && level >= 0) lowBat = !charging && level <= lowLevel;
 
-            boolean changed = oldHot != hot || oldLow != lowBat;
-            if (changed) {
-                XposedBridge.log("HyperFPS: hot=" + hot + " lowBat=" + lowBat + " -> " + eff() + " fps");
-            }
+            boolean changed = before != eff();
+            if (changed) XposedBridge.log("HyperFPS: " + pkg + " -> " + eff() + " fps (" + reason() + ")");
             return changed;
         }
 
@@ -102,14 +140,14 @@ public class Hook implements IXposedHookLoadPackage {
                         if (!self.update(i)) return;
                         WeakReference<Activity> ref = self.current;
                         final Activity act = ref == null ? null : ref.get();
-                        if (act != null) {
-                            act.runOnUiThread(new Runnable() {
-                                @Override
-                                public void run() {
-                                    applyToWindow(act, self.eff());
-                                }
-                            });
-                        }
+                        if (act == null) return;
+                        act.runOnUiThread(new Runnable() {
+                            @Override
+                            public void run() {
+                                applyToWindow(act, self.eff());
+                                sendStatus(act, self.pkg, self.eff(), self.reason(), self.notify);
+                            }
+                        });
                     }
                 }, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
             } catch (Throwable t) {
@@ -144,25 +182,48 @@ public class Hook implements IXposedHookLoadPackage {
         final int dev = prefs.getInt(Config.dev(pkg), 0);
         final boolean rep = prefs.getBoolean(Config.rep(pkg), false);
         final boolean overlay = prefs.getBoolean(Config.ov(pkg), false);
+
         final boolean thermalOn = prefs.getBoolean(Config.THERMAL_EN, false);
-        final int limit = prefs.getInt(Config.THERMAL_LIMIT, Config.LIMIT_DEFAULT);
+        int limit = prefs.getInt(Config.tl(pkg), 0);
+        if (limit <= 0) limit = prefs.getInt(Config.THERMAL_LIMIT, Config.LIMIT_DEFAULT);
+        final boolean gradual = prefs.getBoolean(Config.GRADUAL_EN, false);
+
         final boolean lowBatOn = prefs.getBoolean(Config.LOWBAT_EN, false);
-        final int lowLevel = prefs.getInt(Config.LOWBAT_LEVEL, Config.LOWBAT_DEFAULT);
-        final State s = new State(fps, thermalOn, limit, lowBatOn, lowLevel);
+        int lowLevel = prefs.getInt(Config.bl(pkg), 0);
+        if (lowLevel <= 0) lowLevel = prefs.getInt(Config.LOWBAT_LEVEL, Config.LOWBAT_DEFAULT);
+
+        final boolean ignoreCharge = prefs.getBoolean(Config.IGNORE_CHARGE, false);
+        final boolean notify = prefs.getBoolean(Config.NOTIFY_EN, false);
+
+        final State s = new State(pkg, fps, thermalOn, gradual, limit, lowBatOn, lowLevel, ignoreCharge, notify);
 
         XposedBridge.log("HyperFPS: " + pkg + " -> " + fps + " fps, device=" + dev
                 + ", report=" + rep + ", overlay=" + overlay
-                + ", thermal=" + thermalOn + "@" + limit
+                + ", thermal=" + thermalOn + "@" + limit + (gradual ? " gradual" : "")
                 + ", lowbat=" + lowBatOn + "@" + lowLevel);
 
         // 1) Device spoof, so games unlock their own high-FPS options.
+        String[] d = null;
         if (dev > 0 && dev < Config.DEVICES.length) {
-            String[] d = Config.DEVICES[dev];
+            d = Config.DEVICES[dev];
+        } else if (dev == Config.customIndex()) {
+            d = new String[]{"Custom",
+                    prefs.getString(Config.CUSTOM_KEYS[0], ""),
+                    prefs.getString(Config.CUSTOM_KEYS[1], ""),
+                    prefs.getString(Config.CUSTOM_KEYS[2], ""),
+                    prefs.getString(Config.CUSTOM_KEYS[3], ""),
+                    prefs.getString(Config.CUSTOM_KEYS[4], ""),
+                    prefs.getString(Config.CUSTOM_KEYS[5], ""),
+                    ""};
+        }
+        if (d != null) {
             setBuild("MANUFACTURER", d[1]);
             setBuild("BRAND", d[2]);
             setBuild("MODEL", d[3]);
             setBuild("DEVICE", d[4]);
             setBuild("PRODUCT", d[5]);
+            setBuild("SOC_MODEL", d[6]);
+            setBuild("HARDWARE", d[7]);
         }
 
         // 2) Window level: ask the system for this refresh rate / display mode.
@@ -174,6 +235,7 @@ public class Hook implements IXposedHookLoadPackage {
                     s.current = new WeakReference<>(a);
                     if (s.thermalOn || s.lowBatOn) s.watchBattery(a);
                     applyToWindow(a, s.eff());
+                    sendStatus(a, s.pkg, s.eff(), s.reason(), false);
                     if (overlay) addOverlay(a);
                 }
             });
@@ -230,6 +292,23 @@ public class Hook implements IXposedHookLoadPackage {
         if (value == null || value.isEmpty()) return;
         try {
             XposedHelpers.setStaticObjectField(Build.class, field, value);
+        } catch (Throwable t) {
+            // e.g. SOC_MODEL doesn't exist on older Android
+            XposedBridge.log("HyperFPS: can't set Build." + field);
+        }
+    }
+
+    /** Tells the HyperFPS app what was applied, for the per-app status and the limit notifications. */
+    private static void sendStatus(Context c, String pkg, float fps, String reason, boolean notify) {
+        try {
+            Intent i = new Intent("com.hyperfps.STATUS");
+            i.setClassName(Config.PKG, Config.PKG + ".StatusReceiver");
+            i.addFlags(0x00000020); // FLAG_INCLUDE_STOPPED_PACKAGES
+            i.putExtra("pkg", pkg);
+            i.putExtra("fps", fps);
+            i.putExtra("reason", reason == null ? "" : reason);
+            i.putExtra("notify", notify);
+            c.sendBroadcast(i);
         } catch (Throwable t) {
             XposedBridge.log(t);
         }

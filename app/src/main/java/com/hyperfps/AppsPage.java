@@ -2,6 +2,7 @@ package com.hyperfps;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -13,17 +14,24 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 import android.widget.BaseAdapter;
+import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
+import org.json.JSONObject;
+
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -194,22 +202,52 @@ public class AppsPage extends LinearLayout {
         adapter.notifyDataSetChanged();
     }
 
+    private String deviceName(int dev) {
+        if (dev > 0 && dev < Config.DEVICES.length) return Config.DEVICES[dev][0];
+        if (dev == Config.customIndex()) return "Custom";
+        return "";
+    }
+
     private String summary(String pkg) {
         if (!sp.getBoolean(Config.en(pkg), false)) return "Off";
         int fps = sp.getInt(Config.fps(pkg), Config.DEFAULT_FPS);
-        int dev = sp.getInt(Config.dev(pkg), 0);
         String s = fps + " FPS";
-        if (dev > 0 && dev < Config.DEVICES.length) s += " · " + Config.DEVICES[dev][0];
+        String dn = deviceName(sp.getInt(Config.dev(pkg), 0));
+        if (!dn.isEmpty()) s += " · " + dn;
         if (sp.getBoolean(Config.ov(pkg), false)) s += " · counter";
         return s;
+    }
+
+    /** "Last applied: 120 FPS at 16:32", or empty if the app never reported. */
+    private String statusText(String pkg) {
+        String st = Store.app(act).getString("st." + pkg, null);
+        if (st == null) return "";
+        try {
+            String[] p = st.split("\\|");
+            String time = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(Long.parseLong(p[1])));
+            return "Last applied: " + p[0] + " FPS at " + time;
+        } catch (Exception e) {
+            return "";
+        }
     }
 
     private void showDialog(final AppItem item) {
         final String pkg = item.pkg;
 
+        ScrollView sv = new ScrollView(act);
         LinearLayout box = new LinearLayout(act);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(Ui.dp(act, 24), Ui.dp(act, 12), Ui.dp(act, 24), 0);
+        sv.addView(box);
+
+        String status = statusText(pkg);
+        if (!status.isEmpty()) {
+            TextView st = new TextView(act);
+            st.setText(status);
+            st.setTextSize(12);
+            st.setPadding(0, 0, 0, Ui.dp(act, 8));
+            box.addView(st);
+        }
 
         final Switch enable = new Switch(act);
         enable.setText("Unlock this app");
@@ -233,10 +271,31 @@ public class AppsPage extends LinearLayout {
         final Spinner devSp = new Spinner(act);
         List<String> devLabels = new ArrayList<>();
         for (String[] d : Config.DEVICES) devLabels.add(d[0]);
+        devLabels.add("Custom (set in Home)");
         devSp.setAdapter(new ArrayAdapter<>(act, android.R.layout.simple_spinner_dropdown_item, devLabels));
         int devSel = sp.getInt(Config.dev(pkg), 0);
         devSp.setSelection(devSel >= 0 && devSel < devLabels.size() ? devSel : 0);
         box.addView(devSp);
+
+        box.addView(label("Hot limit for this app"));
+        final Spinner tlSp = new Spinner(act);
+        List<String> tlLabels = new ArrayList<>();
+        tlLabels.add("Use global");
+        for (int v = Config.LIMIT_MIN; v <= Config.LIMIT_MAX; v++) tlLabels.add(v + "°C");
+        tlSp.setAdapter(new ArrayAdapter<>(act, android.R.layout.simple_spinner_dropdown_item, tlLabels));
+        int tl = sp.getInt(Config.tl(pkg), 0);
+        tlSp.setSelection(tl >= Config.LIMIT_MIN && tl <= Config.LIMIT_MAX ? tl - Config.LIMIT_MIN + 1 : 0);
+        box.addView(tlSp);
+
+        box.addView(label("Low battery level for this app"));
+        final Spinner blSp = new Spinner(act);
+        List<String> blLabels = new ArrayList<>();
+        blLabels.add("Use global");
+        for (int v = Config.LOWBAT_MIN; v <= Config.LOWBAT_MAX; v += 5) blLabels.add(v + "%");
+        blSp.setAdapter(new ArrayAdapter<>(act, android.R.layout.simple_spinner_dropdown_item, blLabels));
+        int bl = sp.getInt(Config.bl(pkg), 0);
+        blSp.setSelection(bl >= Config.LOWBAT_MIN && bl <= Config.LOWBAT_MAX ? (bl - Config.LOWBAT_MIN) / 5 + 1 : 0);
+        box.addView(blSp);
 
         final CheckBox rep = new CheckBox(act);
         rep.setText("Report this refresh rate to the app");
@@ -251,17 +310,29 @@ public class AppsPage extends LinearLayout {
         TextView hint = new TextView(act);
         hint.setText("The display's real maximum can't be exceeded. The counter follows the app's own UI frame rate, and may not show in apps that draw straight to the screen.");
         hint.setTextSize(12);
-        hint.setPadding(0, Ui.dp(act, 8), 0, 0);
+        hint.setPadding(0, Ui.dp(act, 8), 0, Ui.dp(act, 4));
         box.addView(hint);
+
+        Button restart = new Button(act);
+        restart.setAllCaps(false);
+        restart.setText("Restart and launch app");
+        restart.setOnClickListener(v -> restartAndLaunch(pkg));
+        box.addView(restart);
 
         new AlertDialog.Builder(act)
                 .setTitle(item.label)
-                .setView(box)
+                .setView(sv)
                 .setPositiveButton("Save", (d, w) -> {
+                    int tlVal = tlSp.getSelectedItemPosition() == 0 ? 0
+                            : Config.LIMIT_MIN + tlSp.getSelectedItemPosition() - 1;
+                    int blVal = blSp.getSelectedItemPosition() == 0 ? 0
+                            : Config.LOWBAT_MIN + (blSp.getSelectedItemPosition() - 1) * 5;
                     sp.edit()
                             .putBoolean(Config.en(pkg), enable.isChecked())
                             .putInt(Config.fps(pkg), Config.FPS_OPTIONS[fpsSp.getSelectedItemPosition()])
                             .putInt(Config.dev(pkg), devSp.getSelectedItemPosition())
+                            .putInt(Config.tl(pkg), tlVal)
+                            .putInt(Config.bl(pkg), blVal)
                             .putBoolean(Config.rep(pkg), rep.isChecked())
                             .putBoolean(Config.ov(pkg), ov.isChecked())
                             .apply();
@@ -271,8 +342,53 @@ public class AppsPage extends LinearLayout {
                             "Settings saved for " + item.label + ". Soft reboot now to apply them?",
                             "Soft reboot", "Later");
                 })
+                .setNeutralButton("Share", (d, w) -> shareConfig(item))
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    /** Force-stops the app as root, then opens it again so the saved settings take effect. */
+    private void restartAndLaunch(final String pkg) {
+        final Intent launch = act.getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch == null) {
+            Toast.makeText(act, "Can't launch this app", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        new Thread(() -> {
+            final RootUtil.Result r = RootUtil.forceStop(Collections.singletonList(pkg));
+            act.runOnUiThread(() -> {
+                if (r.code != 0) {
+                    Toast.makeText(act, "Force-stop failed. Is root granted?", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                act.startActivity(launch);
+            });
+        }).start();
+    }
+
+    /** Shares this app's settings as a HyperFPS backup JSON, which others can import from the clipboard. */
+    private void shareConfig(AppItem item) {
+        try {
+            String[] keys = {Config.en(item.pkg), Config.fps(item.pkg), Config.dev(item.pkg), Config.rep(item.pkg),
+                    Config.ov(item.pkg), Config.tl(item.pkg), Config.bl(item.pkg)};
+            JSONObject s = new JSONObject();
+            for (String k : keys) {
+                Object v = sp.getAll().get(k);
+                if (v instanceof Boolean || v instanceof Integer) s.put(k, v);
+            }
+            JSONObject root = new JSONObject();
+            root.put("app", "HyperFPS");
+            root.put("format", 1);
+            root.put("settings", s);
+
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_TEXT, root.toString());
+            act.startActivity(Intent.createChooser(send, "Share config for " + item.label));
+        } catch (Exception e) {
+            Toast.makeText(act, "Can't share", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private TextView label(String text) {
@@ -321,6 +437,7 @@ public class AppsPage extends LinearLayout {
             if (it.icon == null) it.icon = it.info.loadIcon(act.getPackageManager());
             icon.setImageDrawable(it.icon);
             name.setText(it.label);
+            name.setTextColor(Ui.TEXT);
             boolean on = sp.getBoolean(Config.en(it.pkg), false);
             sub.setText(summary(it.pkg) + "  ·  " + it.pkg);
             sub.setTextColor(on ? Ui.ACCENT : Ui.SUB);
