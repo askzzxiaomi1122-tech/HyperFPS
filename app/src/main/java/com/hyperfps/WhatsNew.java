@@ -51,6 +51,7 @@ final class WhatsNew {
         top.setGravity(Gravity.CENTER_HORIZONTAL);
         top.addView(Ui.text(a, "What's new", 14, Ui.SUB, true));
         TextView ver = Ui.text(a, "HyperFPS " + versionName, 28, Ui.TEXT, true);
+        ver.setGravity(Gravity.CENTER);
         ver.setPadding(0, Ui.dp(a, 4), 0, 0);
         top.addView(ver);
         FrameLayout.LayoutParams tp = new FrameLayout.LayoutParams(
@@ -116,10 +117,13 @@ final class WhatsNew {
             tile.setBackground(Ui.accentGlass(a, 20));
             tile.addView(Ui.icon(a, ICONS[i], 0xFFFFFFFF, 30),
                     new FrameLayout.LayoutParams(Ui.dp(a, 30), Ui.dp(a, 30), Gravity.CENTER));
-            card.addView(tile, new LinearLayout.LayoutParams(Ui.dp(a, 60), Ui.dp(a, 60)));
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(Ui.dp(a, 60), Ui.dp(a, 60));
+            tlp.gravity = Gravity.CENTER_HORIZONTAL;
+            card.addView(tile, tlp);
 
             TextView t = Ui.text(a, TITLES[i], 24, Ui.TEXT, true);
-            t.setPadding(0, Ui.dp(a, 16), 0, Ui.dp(a, 8));
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(0, Ui.dp(a, 16), 0, Ui.dp(a, 10));
             card.addView(t);
             for (String b : BULLETS[i]) {
                 LinearLayout r = new LinearLayout(a);

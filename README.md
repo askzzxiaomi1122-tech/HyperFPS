@@ -59,6 +59,8 @@ Open the Actions tab and download the `HyperFPS` artifact (APK).
 
 ## Notes
 
+- Signing: releases are signed with the fixed key in `app/hyperfps.jks`, so new versions install straight over the old one. The key is public in the repo (fine for a hobby module). Switching to this key from an older build signed with a random debug key needs one last uninstall (export a backup first). To use a private key, set `HFPS_KEYSTORE`, `HFPS_STORE_PASS`, `HFPS_KEY_ALIAS`, `HFPS_KEY_PASS` as environment variables in the workflow.
+
 - Device preset values (model, SoC, ...) are from memory. Use "Custom device" if a game doesn't react.
 - No verified public setting exists for Game Turbo's performance mode, so the toggle runs commands you set yourself.
 - The real FPS overlay and refresh lock depend on the ROM's SurfaceFlinger / settings output.

@@ -14,11 +14,21 @@ android {
         versionName '1.50'
     }
 
+    signingConfigs {
+        release {
+            // Fixed key, so every build is signed the same and updates install over the old version.
+            // Override with env vars (for example from GitHub Secrets) if you ever want a private key.
+            storeFile file(System.getenv('HFPS_KEYSTORE') ?: 'hyperfps.jks')
+            storePassword System.getenv('HFPS_STORE_PASS') ?: 'hyperfps-release'
+            keyAlias System.getenv('HFPS_KEY_ALIAS') ?: 'hyperfps'
+            keyPassword System.getenv('HFPS_KEY_PASS') ?: 'hyperfps-release'
+        }
+    }
+
     buildTypes {
         release {
             minifyEnabled false
-            // signed with the debug key so the APK is installable straight away
-            signingConfig signingConfigs.debug
+            signingConfig signingConfigs.release
         }
     }
 

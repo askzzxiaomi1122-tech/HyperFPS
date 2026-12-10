@@ -82,8 +82,7 @@ public class MainActivity extends Activity {
     private FrameLayout host;
     private AuroraView aurora;
     private FrameLayout mainShell;
-    private FrameLayout navBar;
-    private View navIndicator;
+    private LensNav navBar;
     private View subPage;
     private int lastShownTab = -1;
     private TextView smartView;
@@ -418,41 +417,16 @@ public class MainActivity extends Activity {
         root.addView(contentFrame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // floating glass navigation bar
-        navBar = new FrameLayout(this);
-        navBar.setBackground(new GlassDrawable(this, 34, Ui.light ? 0xE6FFFFFF : 0xB0141A2A,
-                Ui.light ? 0xB3FFFFFF : 0x88101524, Ui.light));
-        navBar.setElevation(Ui.dp(this, 6));
-        navBar.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-
-        navIndicator = new View(this);
-        navIndicator.setBackground(new GlassDrawable(this, 30,
-                (Ui.ACCENT & 0x00FFFFFF) | 0x66000000, (Ui.ACCENT & 0x00FFFFFF) | 0x33000000, false));
-        navBar.addView(navIndicator, new FrameLayout.LayoutParams(10, ViewGroup.LayoutParams.MATCH_PARENT));
-
-        LinearLayout nav = new LinearLayout(this);
-        nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.addView(navItem(R.drawable.ic_home, "Home", 0), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        nav.addView(navItem(R.drawable.ic_apps, "Hook Apps", 1), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        nav.addView(navItem(R.drawable.ic_info, "About", 2), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        navBar.addView(nav, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-
+        // floating glass navigation bar with a liquid lens on the selected tab
+        navBar = new LensNav(this,
+                new int[]{R.drawable.ic_home, R.drawable.ic_apps, R.drawable.ic_info},
+                new String[]{"Home", "Hook Apps", "About"});
+        navBar.setListener(idx -> selectTab(idx));
+        navBar.setElevation(Ui.dp(this, 4));
         FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 66), Gravity.BOTTOM);
-        np.setMargins(Ui.dp(this, 28), 0, Ui.dp(this, 28), Ui.dp(this, 14));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 78), Gravity.BOTTOM);
+        np.setMargins(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 6));
         mainShell.addView(navBar, np);
-
-        navBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
-            int inner = (r - l) - navBar.getPaddingLeft() - navBar.getPaddingRight();
-            FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
-            int w = inner / 3;
-            if (ip.width != w) {
-                ip.width = w;
-                navIndicator.setLayoutParams(ip);
-                moveIndicator(tab, false);
-            }
-        });
 
         // hide the floating bar while the keyboard is open
         final View decor = getWindow().getDecorView();
@@ -466,35 +440,6 @@ public class MainActivity extends Activity {
 
         selectTab(0);
         registerBattery();
-    }
-
-    private void moveIndicator(int idx, boolean animate) {
-        if (navIndicator == null || navBar == null) return;
-        int inner = navBar.getWidth() - navBar.getPaddingLeft() - navBar.getPaddingRight();
-        float x = navBar.getPaddingLeft() + idx * (inner / 3f);
-        if (animate) {
-            navIndicator.animate().translationX(x).setDuration(340)
-                    .setInterpolator(new OvershootInterpolator(0.8f)).start();
-        } else {
-            navIndicator.animate().cancel();
-            navIndicator.setTranslationX(x);
-        }
-    }
-
-    private View navItem(int iconRes, String label, final int idx) {
-        LinearLayout l = new LinearLayout(this);
-        l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER);
-        ImageView ic = Ui.icon(this, iconRes, Ui.SUB, 24);
-        TextView t = Ui.text(this, label, 11, Ui.SUB, true);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, Ui.dp(this, 2), 0, 0);
-        l.addView(ic);
-        l.addView(t);
-        l.setTag(new View[]{ic, t});
-        l.setOnClickListener(v -> selectTab(idx));
-        navItems.add(l);
-        return l;
     }
 
     private void selectTab(int idx) {
@@ -524,15 +469,7 @@ public class MainActivity extends Activity {
             page.animate().alpha(1f).translationY(0f).setDuration(260).start();
             if (idx == 0) Ui.stagger((ViewGroup) ((ViewGroup) page).getChildAt(0));
         }
-        for (int i = 0; i < navItems.size(); i++) {
-            View[] v = (View[]) navItems.get(i).getTag();
-            boolean sel = i == idx;
-            int c = sel ? Ui.ACCENT : Ui.SUB;
-            ((ImageView) v[0]).setColorFilter(c);
-            ((TextView) v[1]).setTextColor(c);
-            v[0].animate().scaleX(sel ? 1.14f : 1f).scaleY(sel ? 1.14f : 1f).setDuration(220).start();
-        }
-        moveIndicator(idx, changed && navBar != null && navBar.getWidth() > 0);
+        if (navBar != null) navBar.setSelected(idx, changed && navBar.getWidth() > 0);
         renderTemp();
         renderLevel();
         renderSmart();
