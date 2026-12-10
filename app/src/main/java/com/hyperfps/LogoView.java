@@ -21,6 +21,14 @@ public class LogoView extends View {
     private final Rect hb = new Rect();
     private final Rect fb = new Rect();
 
+    private int hyperColor = 0;
+
+    /** Fixed colour for "Hyper" (0 = follow the theme). Used on top of the dark hero banner. */
+    void setHyperColor(int c) {
+        hyperColor = c;
+        invalidate();
+    }
+
     public LogoView(Context c) {
         super(c);
         hyperPaint.setColor(0xFFFFFFFF);
@@ -33,7 +41,7 @@ public class LogoView extends View {
         float w = getWidth();
         float h = getHeight();
         if (w <= 0 || h <= 0) return;
-        hyperPaint.setColor(Ui.TEXT);
+        hyperPaint.setColor(hyperColor != 0 ? hyperColor : Ui.TEXT);
 
         // Base sizes: FPS is a bit larger than Hyper.
         float hyperSize = h * 0.30f;

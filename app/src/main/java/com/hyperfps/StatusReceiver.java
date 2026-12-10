@@ -23,7 +23,9 @@ public class StatusReceiver extends BroadcastReceiver {
         String reason = i.getStringExtra("reason");
         boolean notify = i.getBooleanExtra("notify", false);
 
-        Store.app(c).edit().putString("st." + pkg, Math.round(fps) + "|" + System.currentTimeMillis()).apply();
+        String safeReason = reason == null ? "" : reason.replace("|", "/");
+        Store.app(c).edit().putString("st." + pkg,
+                Math.round(fps) + "|" + System.currentTimeMillis() + "|" + safeReason).apply();
 
         if (notify && Store.config(c).getBoolean(Config.NOTIFY_EN, false)) {
             post(c, pkg, Math.round(fps), reason == null ? "" : reason);

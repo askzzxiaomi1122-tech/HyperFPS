@@ -46,6 +46,7 @@ public class Hook implements IXposedHookLoadPackage {
         final int lowLevel;
         final boolean ignoreCharge;
         final boolean notify;
+        final boolean smart;
 
         /** 0 = normal, 1 = warm (capped to 90), 2 = hot (capped to 60). */
         volatile int stage;
@@ -57,7 +58,7 @@ public class Hook implements IXposedHookLoadPackage {
         boolean registered;
 
         State(String pkg, float target, boolean thermalOn, boolean gradual, int limit,
-              boolean lowBatOn, int lowLevel, boolean ignoreCharge, boolean notify) {
+              boolean lowBatOn, int lowLevel, boolean ignoreCharge, boolean notify, boolean smart) {
             this.pkg = pkg;
             this.target = target;
             this.thermalOn = thermalOn;
@@ -67,11 +68,13 @@ public class Hook implements IXposedHookLoadPackage {
             this.lowLevel = lowLevel;
             this.ignoreCharge = ignoreCharge;
             this.notify = notify;
+            this.smart = smart;
         }
 
         /** FPS to enforce right now. */
         float eff() {
             float f = target;
+            if (smart) f = Math.min(f, Config.smartCap(charging, level, lowLevel));
             if (ignoreCharge && charging) return f;
             if (lowBatOn && lowBat) f = Math.min(f, 60f);
             if (thermalOn) {
@@ -82,13 +85,17 @@ public class Hook implements IXposedHookLoadPackage {
         }
 
         String reason() {
+            if (ignoreCharge && charging) return smart ? "Smart: Performance, charging" : "charging";
             StringBuilder sb = new StringBuilder();
-            if (thermalOn && stage > 0) sb.append(String.format(Locale.US, "hot %.1f°C", tempC));
-            if (lowBatOn && lowBat) {
+            if (smart) sb.append("Smart: ").append(Config.smartName(charging, level, lowLevel));
+            if (thermalOn && stage > 0) {
+                if (sb.length() > 0) sb.append(", ");
+                sb.append(String.format(Locale.US, "hot %.1f°C", tempC));
+            }
+            if (!smart && lowBatOn && lowBat) {
                 if (sb.length() > 0) sb.append(", ");
                 sb.append("battery ").append(level).append("%");
             }
-            if (ignoreCharge && charging) return "charging";
             return sb.length() == 0 ? "normal" : sb.toString();
         }
 
@@ -183,24 +190,25 @@ public class Hook implements IXposedHookLoadPackage {
         final boolean rep = prefs.getBoolean(Config.rep(pkg), false);
         final boolean overlay = prefs.getBoolean(Config.ov(pkg), false);
 
-        final boolean thermalOn = prefs.getBoolean(Config.THERMAL_EN, false);
+        final boolean smart = prefs.getBoolean(Config.SMART_EN, false);
+        final boolean thermalOn = prefs.getBoolean(Config.THERMAL_EN, false) || smart;
         int limit = prefs.getInt(Config.tl(pkg), 0);
         if (limit <= 0) limit = prefs.getInt(Config.THERMAL_LIMIT, Config.LIMIT_DEFAULT);
-        final boolean gradual = prefs.getBoolean(Config.GRADUAL_EN, false);
+        final boolean gradual = prefs.getBoolean(Config.GRADUAL_EN, false) || smart;
 
-        final boolean lowBatOn = prefs.getBoolean(Config.LOWBAT_EN, false);
+        final boolean lowBatOn = prefs.getBoolean(Config.LOWBAT_EN, false) || smart;
         int lowLevel = prefs.getInt(Config.bl(pkg), 0);
         if (lowLevel <= 0) lowLevel = prefs.getInt(Config.LOWBAT_LEVEL, Config.LOWBAT_DEFAULT);
 
-        final boolean ignoreCharge = prefs.getBoolean(Config.IGNORE_CHARGE, false);
+        final boolean ignoreCharge = prefs.getBoolean(Config.IGNORE_CHARGE, false) || smart;
         final boolean notify = prefs.getBoolean(Config.NOTIFY_EN, false);
 
-        final State s = new State(pkg, fps, thermalOn, gradual, limit, lowBatOn, lowLevel, ignoreCharge, notify);
+        final State s = new State(pkg, fps, thermalOn, gradual, limit, lowBatOn, lowLevel, ignoreCharge, notify, smart);
 
         XposedBridge.log("HyperFPS: " + pkg + " -> " + fps + " fps, device=" + dev
                 + ", report=" + rep + ", overlay=" + overlay
                 + ", thermal=" + thermalOn + "@" + limit + (gradual ? " gradual" : "")
-                + ", lowbat=" + lowBatOn + "@" + lowLevel);
+                + ", lowbat=" + lowBatOn + "@" + lowLevel + (smart ? ", smart" : ""));
 
         // 1) Device spoof, so games unlock their own high-FPS options.
         String[] d = null;

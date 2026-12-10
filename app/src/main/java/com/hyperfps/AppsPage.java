@@ -34,6 +34,7 @@ import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import android.widget.FrameLayout;
 
 /** The "Hook Apps" tab: search, filter and configure the apps HyperFPS should unlock. */
 public class AppsPage extends LinearLayout {
@@ -59,6 +60,7 @@ public class AppsPage extends LinearLayout {
     private int mode = MODE_ALL;
     private TextView[] filterChips;
     private TextView gamesHint;
+    private Button addAllBtn;
 
     public AppsPage(Activity a) {
         super(a);
@@ -76,7 +78,7 @@ public class AppsPage extends LinearLayout {
 
     private void build() {
         TextView head = Ui.text(act, "Hook Apps", 20, Ui.TEXT, true);
-        head.setPadding(Ui.dp(act, 20), Ui.dp(act, 4), Ui.dp(act, 20), Ui.dp(act, 10));
+        head.setPadding(Ui.dp(act, 22), Ui.dp(act, 4), Ui.dp(act, 20), Ui.dp(act, 10));
         addView(head);
 
         // search
@@ -85,8 +87,8 @@ public class AppsPage extends LinearLayout {
         search.setHintTextColor(Ui.SUB);
         search.setTextColor(Ui.TEXT);
         search.setSingleLine(true);
-        search.setPadding(Ui.dp(act, 16), Ui.dp(act, 12), Ui.dp(act, 16), Ui.dp(act, 12));
-        search.setBackground(Ui.round(act, Ui.CARD, 14));
+        search.setPadding(Ui.dp(act, 18), Ui.dp(act, 12), Ui.dp(act, 18), Ui.dp(act, 12));
+        search.setBackground(Ui.glass(act, 18));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) {}
@@ -132,9 +134,16 @@ public class AppsPage extends LinearLayout {
         gamesHint.setVisibility(View.GONE);
         addView(gamesHint);
 
+        addAllBtn = Ui.button(act, "Add all games", false);
+        addAllBtn.setOnClickListener(v -> addGames(act, this::refreshAfterAdd));
+        LinearLayout.LayoutParams aab = (LinearLayout.LayoutParams) addAllBtn.getLayoutParams();
+        aab.setMargins(Ui.dp(act, 16), 0, Ui.dp(act, 16), Ui.dp(act, 6));
+        addAllBtn.setVisibility(View.GONE);
+        addView(addAllBtn);
+
         ListView list = new ListView(act);
         list.setDivider(null);
-        list.setPadding(Ui.dp(act, 16), 0, Ui.dp(act, 16), 0);
+        list.setPadding(Ui.dp(act, 16), 0, Ui.dp(act, 16), Ui.dp(act, 100));
         list.setClipToPadding(false);
         adapter = new AppAdapter();
         list.setAdapter(adapter);
@@ -146,15 +155,69 @@ public class AppsPage extends LinearLayout {
     private void paintChips() {
         for (int i = 0; i < filterChips.length; i++) {
             boolean sel = i == mode;
-            filterChips[i].setBackground(Ui.round(act, sel ? Ui.ACCENT : Ui.CHIP, 12));
+            filterChips[i].setBackground(Ui.chipBg(act, sel, 14));
             filterChips[i].setTextColor(sel ? 0xFFFFFFFF : Ui.SUB);
         }
     }
 
+    /** Package name fragments of well-known game publishers, for games that don't declare a category. */
+    private static final String[] KNOWN = {
+            "com.mobile.legends", "com.tencent.ig", "com.tencent.tmgp", "com.pubg", "com.garena", "com.dts.freefire",
+            "com.miHoYo", "com.HoYoverse", "com.activision", "com.supercell", "com.roblox", "com.mojang",
+            "com.netease", "com.proximabeta", "com.levelinfinite", "com.epicgames", "com.riotgames", "com.kiloo",
+            "com.gameloft", "com.king.", "com.ubisoft", "com.moonton", "com.lilithgames", "com.hypergryph"
+    };
+
     @SuppressWarnings("deprecation")
-    private static boolean isGame(ApplicationInfo ai) {
-        return ai.category == ApplicationInfo.CATEGORY_GAME
-                || (ai.flags & ApplicationInfo.FLAG_IS_GAME) != 0;
+    static boolean isGame(ApplicationInfo ai) {
+        if (ai.category == ApplicationInfo.CATEGORY_GAME || (ai.flags & ApplicationInfo.FLAG_IS_GAME) != 0) return true;
+        for (String k : KNOWN) if (ai.packageName.startsWith(k)) return true;
+        return false;
+    }
+
+    private void refreshAfterAdd() {
+        applyFilter();
+    }
+
+    /** Finds every installed game and, after a confirmation, enables it with the default FPS. */
+    static void addGames(final Activity act, final Runnable after) {
+        new Thread(() -> {
+            PackageManager pm = act.getPackageManager();
+            SharedPreferences sp = Store.config(act);
+            final List<String> todo = new ArrayList<>();
+            for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                if (ai.packageName.equals(act.getPackageName())) continue;
+                if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
+                if (!isGame(ai)) continue;
+                if (sp.getBoolean(Config.en(ai.packageName), false)) continue;
+                todo.add(ai.packageName);
+            }
+            act.runOnUiThread(() -> {
+                if (todo.isEmpty()) {
+                    Toast.makeText(act, "No new games found. Every detected game is already enabled.", Toast.LENGTH_LONG).show();
+                    return;
+                }
+                final int fps = sp.getInt(Config.DEFAULT_FPS_KEY, Config.DEFAULT_FPS);
+                new AlertDialog.Builder(act)
+                        .setTitle("Add all games")
+                        .setMessage("Enable " + todo.size() + " game(s) at " + fps + " FPS with the default settings? "
+                                + "You can fine tune each one in Hook Apps.")
+                        .setPositiveButton("Add", (d, w) -> {
+                            SharedPreferences.Editor e = sp.edit();
+                            for (String p : todo) {
+                                e.putBoolean(Config.en(p), true);
+                                if (!sp.contains(Config.fps(p))) e.putInt(Config.fps(p), fps);
+                            }
+                            e.apply();
+                            Store.app(act).edit().putBoolean("dirty", true).apply();
+                            if (after != null) after.run();
+                            RootUtil.softRebootDialog(act, "Apply changes",
+                                    "Added " + todo.size() + " game(s). Soft reboot now to apply?", "Soft reboot", "Later");
+                        })
+                        .setNegativeButton("Cancel", null)
+                        .show();
+            });
+        }).start();
     }
 
     private void loadApps() {
@@ -182,6 +245,7 @@ public class AppsPage extends LinearLayout {
 
     private void applyFilter() {
         gamesHint.setVisibility(mode == MODE_GAMES ? View.VISIBLE : View.GONE);
+        addAllBtn.setVisibility(mode == MODE_GAMES ? View.VISIBLE : View.GONE);
         shown.clear();
         for (AppItem it : all) {
             if (mode == MODE_GAMES && !it.game) continue;
@@ -225,7 +289,8 @@ public class AppsPage extends LinearLayout {
         try {
             String[] p = st.split("\\|");
             String time = new SimpleDateFormat("HH:mm", Locale.US).format(new Date(Long.parseLong(p[1])));
-            return "Last applied: " + p[0] + " FPS at " + time;
+            String extra = p.length > 2 && !p[2].isEmpty() && !p[2].equals("normal") ? " (" + p[2] + ")" : "";
+            return "Last applied: " + p[0] + " FPS at " + time + extra;
         } catch (Exception e) {
             return "";
         }
@@ -406,32 +471,42 @@ public class AppsPage extends LinearLayout {
 
         @Override
         public View getView(int pos, View convert, ViewGroup parent) {
-            LinearLayout row;
+            FrameLayout wrap;
             ImageView icon;
             TextView name;
             TextView sub;
+            View dot;
             if (convert == null) {
-                row = Ui.row(act);
-                row.setPadding(0, Ui.dp(act, 8), 0, Ui.dp(act, 8));
+                wrap = new FrameLayout(act);
+                wrap.setPadding(0, Ui.dp(act, 4), 0, Ui.dp(act, 4));
+                LinearLayout row = Ui.row(act);
+                row.setPadding(Ui.dp(act, 14), Ui.dp(act, 10), Ui.dp(act, 14), Ui.dp(act, 10));
+                row.setBackground(Ui.glass(act, 20));
 
                 icon = new ImageView(act);
                 row.addView(icon, new LinearLayout.LayoutParams(Ui.dp(act, 44), Ui.dp(act, 44)));
 
                 LinearLayout col = new LinearLayout(act);
                 col.setOrientation(LinearLayout.VERTICAL);
-                col.setPadding(Ui.dp(act, 14), 0, 0, 0);
+                col.setPadding(Ui.dp(act, 14), 0, Ui.dp(act, 8), 0);
                 name = Ui.text(act, "", 16, Ui.TEXT, false);
                 sub = Ui.text(act, "", 12, Ui.SUB, false);
                 col.addView(name);
                 col.addView(sub);
-                row.addView(col);
-                row.setTag(new View[]{icon, name, sub});
+                row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+                dot = new View(act);
+                row.addView(dot, new LinearLayout.LayoutParams(Ui.dp(act, 10), Ui.dp(act, 10)));
+                wrap.addView(row, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                wrap.setTag(new View[]{icon, name, sub, dot});
             } else {
-                row = (LinearLayout) convert;
-                View[] v = (View[]) row.getTag();
+                wrap = (FrameLayout) convert;
+                View[] v = (View[]) wrap.getTag();
                 icon = (ImageView) v[0];
                 name = (TextView) v[1];
                 sub = (TextView) v[2];
+                dot = v[3];
             }
             AppItem it = shown.get(pos);
             if (it.icon == null) it.icon = it.info.loadIcon(act.getPackageManager());
@@ -441,7 +516,8 @@ public class AppsPage extends LinearLayout {
             boolean on = sp.getBoolean(Config.en(it.pkg), false);
             sub.setText(summary(it.pkg) + "  ·  " + it.pkg);
             sub.setTextColor(on ? Ui.ACCENT : Ui.SUB);
-            return row;
+            dot.setBackground(Ui.oval(on ? Ui.OK : 0x00000000));
+            return wrap;
         }
     }
 }

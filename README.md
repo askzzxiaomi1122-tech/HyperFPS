@@ -1,6 +1,19 @@
-# HyperFPS (LSPosed) v1.02
+# HyperFPS (LSPosed) v1.50
 
 Per-app FPS unlocker for Xiaomi HyperOS, with an in-app UI.
+
+## New in 1.50
+
+- Liquid glass UI: glass cards, floating glass nav bar, animated aurora background that follows your touch (a glass look over soft moving gradients, not a real backdrop blur)
+- About page styled like HyperOS "About phone": flowing gradient banner that moves by itself and reacts to touch, plus a facts list
+- "What's new" pages shown once after an update (also from About)
+- Game monitor: overlay with a tap-to-open game panel (live refresh rate chips, Boost, performance mode, Game DND)
+- Session stats with FPS and temperature graphs
+- Smart auto profile (Performance / Balanced / Battery from charging, battery level and heat), applied live in the hooked app
+- Game DND (priority-only Do Not Disturb while an unlocked app is in front)
+- Add all games in one tap, wider game detection
+- Home screen widget (master switch, temperature, profile)
+- Diagnostics with a copyable report
 
 ## Features
 
@@ -10,7 +23,7 @@ Per-app FPS unlocker for Xiaomi HyperOS, with an in-app UI.
 - Per-app unlock: target FPS (60-165), device spoof (presets or your own custom one, including SoC model), refresh-rate reporting, FPS counter
 - Limits: hot (adjustable, optional gradual 120 -> 90 -> 60 steps) and low battery, both overridable per app; optional "ignore limits while charging"; optional notifications
 - Profiles: Performance / Balanced / Battery
-- Real FPS overlay (root): reads the foreground app's SurfaceFlinger layer, plus CPU / GPU / battery temperature
+- Game monitor / real FPS overlay (root): reads the foreground app's SurfaceFlinger layer, plus CPU / GPU / battery temperature
 - Root tools: Boost, lock refresh rate (experimental), performance mode with your own commands, "Find" for performance-related settings
 - Per-app "Last applied" status, "Restart and launch app", share an app's config (import it from the clipboard)
 - Backup / restore settings as a JSON file

@@ -40,7 +40,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="On-screen FPS and temperature overlay" />
+                android:value="Game monitor: on-screen FPS and temperature overlay, session recording and Do Not Disturb" />
         </service>
 
         <service
@@ -58,12 +58,23 @@
             android:name=".StatusReceiver"
             android:exported="true" />
 
+        <receiver
+            android:name=".HyperWidget"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info" />
+        </receiver>
+
         <meta-data
             android:name="xposedmodule"
             android:value="true" />
         <meta-data
             android:name="xposeddescription"
-            android:value="Per-app FPS unlocker for HyperOS with thermal limits and device spoofing." />
+            android:value="Per-app FPS unlocker for HyperOS with thermal limits, device spoofing and game tools." />
         <meta-data
             android:name="xposedminversion"
             android:value="93" />

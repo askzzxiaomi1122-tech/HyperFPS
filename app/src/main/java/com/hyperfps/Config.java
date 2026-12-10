@@ -20,6 +20,7 @@ public final class Config {
     public static final String LOWBAT_EN = "lowbat_enabled";
     public static final String LOWBAT_LEVEL = "lowbat_level";
     public static final String DEFAULT_FPS_KEY = "default_fps";
+    public static final String SMART_EN = "smart_enabled";
 
     /** Custom device preset: manufacturer, brand, model, device, product, SoC model. */
     public static final String[] CUSTOM_KEYS = {
@@ -68,6 +69,21 @@ public final class Config {
         {"RedMagic 9 Pro", "nubia", "nubia", "NX769J", "NX769J", "NX769J-EEA", "SM8650", "qcom"},
         {"Xiaomi 14 Ultra", "Xiaomi", "Xiaomi", "24030PN60G", "aurora", "aurora_global", "SM8650", "qcom"},
     };
+
+    /** Smart auto profile: FPS cap for the current power state (Float.MAX_VALUE = no cap). */
+    public static float smartCap(boolean charging, int level, int lowLevel) {
+        if (charging || level < 0) return Float.MAX_VALUE;
+        if (level <= lowLevel) return 60f;
+        if (level <= 50) return 90f;
+        return Float.MAX_VALUE;
+    }
+
+    public static String smartName(boolean charging, int level, int lowLevel) {
+        if (charging || level < 0) return "Performance";
+        if (level <= lowLevel) return "Battery";
+        if (level <= 50) return "Balanced";
+        return "Performance";
+    }
 
     public static int customIndex() {
         return DEVICES.length;

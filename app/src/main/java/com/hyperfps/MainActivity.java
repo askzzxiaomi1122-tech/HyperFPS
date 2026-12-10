@@ -20,6 +20,8 @@ import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.animation.OvershootInterpolator;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
@@ -34,6 +36,9 @@ import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
+import android.appwidget.AppWidgetManager;
+import android.content.ComponentName;
+import android.graphics.Rect;
 
 import org.json.JSONObject;
 
@@ -60,6 +65,9 @@ public class MainActivity extends Activity {
         return false;
     }
 
+    /** Set by the requirements check, read by Diagnostics. */
+    static boolean moduleOk;
+
     private static final int REQ_EXPORT = 1001;
     private static final int REQ_IMPORT = 1002;
     private static final int REQ_NOTIF = 5;
@@ -72,6 +80,13 @@ public class MainActivity extends Activity {
     private SharedPreferences cfg;
     private SharedPreferences app;
     private FrameLayout host;
+    private AuroraView aurora;
+    private FrameLayout mainShell;
+    private FrameLayout navBar;
+    private View navIndicator;
+    private View subPage;
+    private int lastShownTab = -1;
+    private TextView smartView;
 
     // flow state
     private boolean mainShown;
@@ -106,22 +121,82 @@ public class MainActivity extends Activity {
         app = Store.app(this);
         Ui.applyTheme(this);
 
+        FrameLayout rootFrame = new FrameLayout(this);
+        rootFrame.setBackgroundColor(Ui.BG);
+        aurora = new AuroraView(this, false);
+        rootFrame.addView(aurora, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         host = new FrameLayout(this);
-        host.setBackgroundColor(Ui.BG);
-        setContentView(host);
+        rootFrame.addView(host, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(rootFrame);
 
         if (!app.getBoolean("intro_done", false)) {
             showIntro();
+        } else if (app.getInt("seen_code", 0) < versionCode()) {
+            showWhatsNew();
         } else {
             showRequirements();
         }
     }
 
     @Override
+    public boolean dispatchTouchEvent(MotionEvent ev) {
+        if (aurora != null) aurora.feed(ev);
+        return super.dispatchTouchEvent(ev);
+    }
+
+    private int versionCode() {
+        try {
+            return (int) getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode();
+        } catch (Throwable t) {
+            return 1;
+        }
+    }
+
+    /** One-time "What's new" after an update; the flow then continues to the requirements check. */
+    private void showWhatsNew() {
+        host.removeAllViews();
+        mainShown = false;
+        reqShown = false;
+        host.addView(WhatsNew.build(this, currentVersion(), () -> {
+            app.edit().putInt("seen_code", versionCode()).apply();
+            showRequirements();
+        }), new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    // -------------------------------------------------------------- sub pages
+
+    private void openSub(View v) {
+        closeSub();
+        subPage = v;
+        if (mainShell != null) mainShell.setVisibility(View.GONE);
+        host.addView(v, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        v.setAlpha(0f);
+        v.setTranslationX(Ui.dp(this, 40));
+        v.animate().alpha(1f).translationX(0f).setDuration(240).start();
+    }
+
+    private void closeSub() {
+        if (subPage == null) return;
+        host.removeView(subPage);
+        subPage = null;
+        if (mainShell != null) {
+            mainShell.setVisibility(View.VISIBLE);
+            selectTab(tab);
+        }
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
+        if (app.getBoolean("dnd_on", false) && !OverlayService.running) {
+            new Thread(() -> OverlayService.restoreDnd(this)).start();
+        }
+        HyperWidget.refresh(this);
         if (mainShown) {
-            selectTab(tab);
+            if (subPage == null) selectTab(tab);
             registerBattery();
         } else if (reqShown && !checking) {
             runChecks();
@@ -136,7 +211,9 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (mainShown && tab != 0) {
+        if (subPage != null) {
+            if (!(subPage instanceof Ui.Sub) || !((Ui.Sub) subPage).back()) closeSub();
+        } else if (mainShown && tab != 0) {
             selectTab(0);
         } else {
             super.onBackPressed();
@@ -169,13 +246,14 @@ public class MainActivity extends Activity {
         col.addView(tag);
 
         FrameLayout fab = new FrameLayout(this);
-        fab.setBackground(Ui.oval(Ui.ACCENT));
-        fab.setElevation(Ui.dp(this, 6));
+        fab.setBackground(Ui.accentGlass(this, 40));
+        fab.setElevation(Ui.dp(this, 4));
+        Ui.press(fab);
         ImageView arrow = Ui.icon(this, R.drawable.ic_arrow_forward, 0xFFFFFFFF, 28);
         FrameLayout.LayoutParams ap = new FrameLayout.LayoutParams(Ui.dp(this, 28), Ui.dp(this, 28), Gravity.CENTER);
         fab.addView(arrow, ap);
         fab.setOnClickListener(v -> {
-            app.edit().putBoolean("intro_done", true).apply();
+            app.edit().putBoolean("intro_done", true).putInt("seen_code", versionCode()).apply();
             showRequirements();
         });
         FrameLayout.LayoutParams fp = new FrameLayout.LayoutParams(
@@ -266,6 +344,7 @@ public class MainActivity extends Activity {
         reqNote.setText("");
 
         final boolean module = isActive();
+        moduleOk = module;
         setState(reqModule, module ? 1 : 2);
 
         new Thread(() -> {
@@ -311,43 +390,95 @@ public class MainActivity extends Activity {
         mainShown = true;
         reqShown = false;
         navItems.clear();
+        lastShownTab = -1;
+        subPage = null;
+
+        mainShell = new FrameLayout(this);
+        host.addView(mainShell, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        host.addView(root, new FrameLayout.LayoutParams(
+        mainShell.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         // top bar
         LinearLayout top = Ui.row(this);
-        top.setPadding(Ui.dp(this, 20), 0, Ui.dp(this, 8), 0);
+        top.setPadding(Ui.dp(this, 22), 0, Ui.dp(this, 12), 0);
         TextView title = Ui.text(this, "HyperFPS", 22, Ui.TEXT, true);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        FrameLayout rebootBtn = new FrameLayout(this);
-        Ui.ripple(rebootBtn);
-        rebootBtn.addView(Ui.icon(this, R.drawable.ic_power, Ui.TEXT, 24),
-                new FrameLayout.LayoutParams(Ui.dp(this, 24), Ui.dp(this, 24), Gravity.CENTER));
+        FrameLayout rebootBtn = Ui.iconButton(this, R.drawable.ic_power, Ui.TEXT, 44);
         rebootBtn.setOnClickListener(v -> confirmReboot());
-        top.addView(rebootBtn, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
+        top.addView(rebootBtn);
         root.addView(top, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 56)));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 60)));
 
         // content
         contentFrame = new FrameLayout(this);
         root.addView(contentFrame, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // bottom navigation
+        // floating glass navigation bar
+        navBar = new FrameLayout(this);
+        navBar.setBackground(new GlassDrawable(this, 34, Ui.light ? 0xE6FFFFFF : 0xB0141A2A,
+                Ui.light ? 0xB3FFFFFF : 0x88101524, Ui.light));
+        navBar.setElevation(Ui.dp(this, 6));
+        navBar.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
+
+        navIndicator = new View(this);
+        navIndicator.setBackground(new GlassDrawable(this, 30,
+                (Ui.ACCENT & 0x00FFFFFF) | 0x66000000, (Ui.ACCENT & 0x00FFFFFF) | 0x33000000, false));
+        navBar.addView(navIndicator, new FrameLayout.LayoutParams(10, ViewGroup.LayoutParams.MATCH_PARENT));
+
         LinearLayout nav = new LinearLayout(this);
         nav.setOrientation(LinearLayout.HORIZONTAL);
-        nav.setBackgroundColor(Ui.CARD);
         nav.addView(navItem(R.drawable.ic_home, "Home", 0), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         nav.addView(navItem(R.drawable.ic_apps, "Hook Apps", 1), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         nav.addView(navItem(R.drawable.ic_info, "About", 2), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
-        root.addView(nav, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 64)));
+        navBar.addView(nav, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 66), Gravity.BOTTOM);
+        np.setMargins(Ui.dp(this, 28), 0, Ui.dp(this, 28), Ui.dp(this, 14));
+        mainShell.addView(navBar, np);
+
+        navBar.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            int inner = (r - l) - navBar.getPaddingLeft() - navBar.getPaddingRight();
+            FrameLayout.LayoutParams ip = (FrameLayout.LayoutParams) navIndicator.getLayoutParams();
+            int w = inner / 3;
+            if (ip.width != w) {
+                ip.width = w;
+                navIndicator.setLayoutParams(ip);
+                moveIndicator(tab, false);
+            }
+        });
+
+        // hide the floating bar while the keyboard is open
+        final View decor = getWindow().getDecorView();
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+            if (navBar == null) return;
+            Rect r = new Rect();
+            decor.getWindowVisibleDisplayFrame(r);
+            boolean kbd = decor.getHeight() - r.bottom > Ui.dp(this, 120);
+            navBar.setVisibility(kbd ? View.GONE : View.VISIBLE);
+        });
 
         selectTab(0);
         registerBattery();
+    }
+
+    private void moveIndicator(int idx, boolean animate) {
+        if (navIndicator == null || navBar == null) return;
+        int inner = navBar.getWidth() - navBar.getPaddingLeft() - navBar.getPaddingRight();
+        float x = navBar.getPaddingLeft() + idx * (inner / 3f);
+        if (animate) {
+            navIndicator.animate().translationX(x).setDuration(340)
+                    .setInterpolator(new OvershootInterpolator(0.8f)).start();
+        } else {
+            navIndicator.animate().cancel();
+            navIndicator.setTranslationX(x);
+        }
     }
 
     private View navItem(int iconRes, String label, final int idx) {
@@ -355,7 +486,7 @@ public class MainActivity extends Activity {
         l.setOrientation(LinearLayout.VERTICAL);
         l.setGravity(Gravity.CENTER);
         ImageView ic = Ui.icon(this, iconRes, Ui.SUB, 24);
-        TextView t = Ui.text(this, label, 11, Ui.SUB, false);
+        TextView t = Ui.text(this, label, 11, Ui.SUB, true);
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, Ui.dp(this, 2), 0, 0);
         l.addView(ic);
@@ -367,30 +498,44 @@ public class MainActivity extends Activity {
     }
 
     private void selectTab(int idx) {
+        final boolean changed = idx != lastShownTab;
+        lastShownTab = idx;
         tab = idx;
         contentFrame.removeAllViews();
         tempView = null;
         levelView = null;
+        smartView = null;
         View page;
         if (idx == 0) {
             page = buildHome();
         } else if (idx == 1) {
             if (appsPage == null) appsPage = new AppsPage(this);
             else appsPage.refresh();
+            if (appsPage.getParent() instanceof ViewGroup) ((ViewGroup) appsPage.getParent()).removeView(appsPage);
             page = appsPage;
         } else {
             page = buildAbout();
         }
         contentFrame.addView(page, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (changed) {
+            page.setAlpha(0f);
+            page.setTranslationY(Ui.dp(this, 16));
+            page.animate().alpha(1f).translationY(0f).setDuration(260).start();
+            if (idx == 0) Ui.stagger((ViewGroup) ((ViewGroup) page).getChildAt(0));
+        }
         for (int i = 0; i < navItems.size(); i++) {
             View[] v = (View[]) navItems.get(i).getTag();
-            int c = i == idx ? Ui.ACCENT : Ui.SUB;
+            boolean sel = i == idx;
+            int c = sel ? Ui.ACCENT : Ui.SUB;
             ((ImageView) v[0]).setColorFilter(c);
             ((TextView) v[1]).setTextColor(c);
+            v[0].animate().scaleX(sel ? 1.14f : 1f).scaleY(sel ? 1.14f : 1f).setDuration(220).start();
         }
+        moveIndicator(idx, changed && navBar != null && navBar.getWidth() > 0);
         renderTemp();
         renderLevel();
+        renderSmart();
     }
 
     // ------------------------------------------------------------------- home
@@ -405,12 +550,13 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 16));
+        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 110));
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(col);
 
         // pending reboot banner
         pendingBanner = Ui.card(this);
-        pendingBanner.setBackground(Ui.round(this, Ui.WARN_BG, 16));
+        pendingBanner.setBackground(new GlassDrawable(this, 22, Ui.WARN_BG, (Ui.WARN_BG & 0x00FFFFFF) | 0x14000000, Ui.light));
         pendingBanner.addView(Ui.text(this, "Settings changed", 15, Ui.WARN, true));
         TextView pbText = Ui.text(this, "Soft reboot to apply the new settings.", 13, Ui.TEXT, false);
         pbText.setPadding(0, 0, 0, Ui.dp(this, 8));
@@ -476,6 +622,33 @@ public class MainActivity extends Activity {
         pf.addView(pfRow);
         col.addView(pf);
 
+        // smart auto profile
+        LinearLayout sm = Ui.card(this);
+        LinearLayout smr = Ui.row(this);
+        LinearLayout smt = new LinearLayout(this);
+        smt.setOrientation(LinearLayout.VERTICAL);
+        smt.addView(Ui.text(this, "Smart auto profile", 17, Ui.TEXT, true));
+        smt.addView(Ui.text(this, "Switches between Performance, Balanced and Battery by itself", 13, Ui.SUB, false));
+        smr.addView(smt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch smSw = new Switch(this);
+        smSw.setChecked(cfg.getBoolean(Config.SMART_EN, false));
+        smSw.setOnCheckedChangeListener((b, on) -> {
+            cfg.edit().putBoolean(Config.SMART_EN, on).apply();
+            markDirty();
+            renderSmart();
+        });
+        smr.addView(smSw);
+        sm.addView(smr);
+        smartView = Ui.text(this, "", 13, Ui.ACCENT, true);
+        smartView.setPadding(0, Ui.dp(this, 10), 0, 0);
+        sm.addView(smartView);
+        TextView smHint = Ui.text(this,
+                "Charging or above 50%: Performance. 50% or less: Balanced (90 FPS at most). At or below your low battery level: Battery (60 FPS at most). Heat limits stay on. Works live, even while a game runs.",
+                12, Ui.SUB, false);
+        smHint.setPadding(0, Ui.dp(this, 4), 0, 0);
+        sm.addView(smHint);
+        col.addView(sm);
+
         // apps
         LinearLayout apps = Ui.card(this);
         apps.addView(Ui.text(this, "Apps to unlock", 17, Ui.TEXT, true));
@@ -486,7 +659,49 @@ public class MainActivity extends Activity {
         Button choose = Ui.button(this, "Open Hook Apps", true);
         choose.setOnClickListener(v -> selectTab(1));
         apps.addView(choose);
+        Button allGames = Ui.button(this, "Add all games", false);
+        allGames.setOnClickListener(v -> AppsPage.addGames(this, () -> selectTab(tab)));
+        apps.addView(allGames);
         col.addView(apps);
+
+        // ---- game tools
+        col.addView(section("Game tools"));
+
+        LinearLayout gm = Ui.card(this);
+        LinearLayout gmr = Ui.row(this);
+        LinearLayout gmt = new LinearLayout(this);
+        gmt.setOrientation(LinearLayout.VERTICAL);
+        gmt.addView(Ui.text(this, "Game monitor", 17, Ui.TEXT, true));
+        gmt.addView(Ui.text(this, "Real FPS and CPU, GPU and battery temperatures over your game. Drag it to move, tap it for quick controls. Needs root.",
+                13, Ui.SUB, false));
+        gmr.addView(gmt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch gmSw = new Switch(this);
+        gmSw.setChecked(OverlayService.running);
+        gmSw.setOnCheckedChangeListener((b, on) -> toggleOverlay(b, on));
+        gmr.addView(gmSw);
+        gm.addView(gmr);
+        addAppSwitch(gm, "Show overlay", "The FPS and temperature box", "mon_overlay", true);
+        addAppSwitch(gm, "Game panel", "Tap the overlay to change the refresh rate, boost or toggle performance mode", "mon_panel", true);
+        addAppSwitch(gm, "Record sessions", "Saves FPS and temperature graphs of unlocked apps", "mon_record", true);
+        addAppSwitch(gm, "Game DND", "Priority-only Do Not Disturb while an unlocked app is in front. Skipped if you already use DND.", "mon_dnd", false);
+        TextView gmHint = Ui.text(this, "These options apply live. The reads come from SurfaceFlinger, so the output can differ between ROMs.",
+                12, Ui.SUB, false);
+        gmHint.setPadding(0, Ui.dp(this, 10), 0, 0);
+        gm.addView(gmHint);
+        col.addView(gm);
+
+        LinearLayout ss = Ui.card(this);
+        ss.addView(Ui.text(this, "Session stats", 17, Ui.TEXT, true));
+        List<Sessions.S> sess = Sessions.load(this);
+        TextView ssSub = Ui.text(this, sess.isEmpty() ? "No sessions recorded yet"
+                : sess.size() + " sessions. Latest: " + sess.get(0).label + ", " + sess.get(0).avg + " FPS average",
+                13, Ui.SUB, false);
+        ssSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        ss.addView(ssSub);
+        Button ssBtn = Ui.button(this, "Open session stats", false);
+        ssBtn.setOnClickListener(v -> openSub(new StatsPage(this, this::closeSub)));
+        ss.addView(ssBtn);
+        col.addView(ss);
 
         // ---- limits
         col.addView(section("Limits"));
@@ -563,26 +778,6 @@ public class MainActivity extends Activity {
 
         // ---- root tools
         col.addView(section("Root tools"));
-
-        // real FPS overlay
-        LinearLayout ovc = Ui.card(this);
-        LinearLayout ovr = Ui.row(this);
-        LinearLayout ovt = new LinearLayout(this);
-        ovt.setOrientation(LinearLayout.VERTICAL);
-        ovt.addView(Ui.text(this, "Real FPS overlay", 17, Ui.TEXT, true));
-        ovt.addView(Ui.text(this, "Shows the foreground app's real FPS plus CPU, GPU and battery temperatures. Drag it to move.",
-                13, Ui.SUB, false));
-        ovr.addView(ovt, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Switch ovSw = new Switch(this);
-        ovSw.setChecked(OverlayService.running);
-        ovSw.setOnCheckedChangeListener((b, on) -> toggleOverlay(b, on));
-        ovr.addView(ovSw);
-        ovc.addView(ovr);
-        TextView ovHint = Ui.text(this, "Reads SurfaceFlinger as root. The output can differ between ROMs, so it may show -- on some apps.",
-                12, Ui.SUB, false);
-        ovHint.setPadding(0, Ui.dp(this, 8), 0, 0);
-        ovc.addView(ovHint);
-        col.addView(ovc);
 
         // temperatures
         LinearLayout tc = Ui.card(this);
@@ -711,6 +906,28 @@ public class MainActivity extends Activity {
         tools.addView(sr);
         col.addView(tools);
 
+        LinearLayout dg = Ui.card(this);
+        dg.addView(Ui.text(this, "Diagnostics", 17, Ui.TEXT, true));
+        TextView dgSub = Ui.text(this, "Checks the module, root, settings and every unlocked app, and tells you why something did not apply.",
+                13, Ui.SUB, false);
+        dgSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        dg.addView(dgSub);
+        Button dgBtn = Ui.button(this, "Run diagnostics", false);
+        dgBtn.setOnClickListener(v -> openSub(new DiagPage(this, this::closeSub)));
+        dg.addView(dgBtn);
+        col.addView(dg);
+
+        LinearLayout wd = Ui.card(this);
+        wd.addView(Ui.text(this, "Home screen widget", 17, Ui.TEXT, true));
+        TextView wdSub = Ui.text(this, "Shows the master switch, battery temperature and active profile. Tap it to switch on or off.",
+                13, Ui.SUB, false);
+        wdSub.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 8));
+        wd.addView(wdSub);
+        Button wdBtn = Ui.button(this, "Add widget", false);
+        wdBtn.setOnClickListener(v -> addWidget());
+        wd.addView(wdBtn);
+        col.addView(wd);
+
         // appearance
         LinearLayout ap = Ui.card(this);
         ap.addView(Ui.text(this, "Appearance", 17, Ui.TEXT, true));
@@ -769,6 +986,51 @@ public class MainActivity extends Activity {
         card.addView(r);
     }
 
+    /** Like addSwitch, but stores the value in the app's private prefs (live options, no soft reboot). */
+    private void addAppSwitch(LinearLayout card, String title, String sub, final String key, boolean def) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(0, Ui.dp(this, 12), 0, 0);
+        LinearLayout t = new LinearLayout(this);
+        t.setOrientation(LinearLayout.VERTICAL);
+        t.addView(Ui.text(this, title, 15, Ui.TEXT, true));
+        t.addView(Ui.text(this, sub, 12, Ui.SUB, false));
+        r.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(app.getBoolean(key, def));
+        sw.setOnCheckedChangeListener((b, on) -> app.edit().putBoolean(key, on).apply());
+        r.addView(sw);
+        card.addView(r);
+    }
+
+    private void addWidget() {
+        try {
+            AppWidgetManager wm = AppWidgetManager.getInstance(this);
+            if (wm.isRequestPinAppWidgetSupported()) {
+                wm.requestPinAppWidget(new ComponentName(this, HyperWidget.class), null, null);
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        Toast.makeText(this, "Long-press your home screen, open Widgets and pick HyperFPS.", Toast.LENGTH_LONG).show();
+    }
+
+    private void renderSmart() {
+        if (smartView == null) return;
+        if (!cfg.getBoolean(Config.SMART_EN, false)) {
+            smartView.setText("Off");
+            smartView.setTextColor(Ui.SUB);
+            return;
+        }
+        if (lastLevel < 0) {
+            smartView.setText("Waiting for the battery level...");
+            return;
+        }
+        int low = cfg.getInt(Config.LOWBAT_LEVEL, Config.LOWBAT_DEFAULT);
+        smartView.setTextColor(Ui.ACCENT);
+        smartView.setText("Right now: " + Config.smartName(lastCharging, lastLevel, low)
+                + (lastCharging ? " (charging)" : " (" + lastLevel + "%)"));
+    }
+
     /** A text field that stores a string setting as you type. */
     private EditText field(String label, final String key) {
         EditText et = new EditText(this);
@@ -778,7 +1040,7 @@ public class MainActivity extends Activity {
         et.setSingleLine(true);
         et.setText(cfg.getString(key, ""));
         et.setPadding(Ui.dp(this, 14), Ui.dp(this, 10), Ui.dp(this, 14), Ui.dp(this, 10));
-        et.setBackground(Ui.round(this, Ui.CHIP, 12));
+        et.setBackground(Ui.input(this));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.setMargins(0, Ui.dp(this, 6), 0, 0);
@@ -850,7 +1112,7 @@ public class MainActivity extends Activity {
     private void paintChips(TextView[] chips, int selectedFps) {
         for (int i = 0; i < chips.length; i++) {
             boolean sel = Config.FPS_OPTIONS[i] == selectedFps;
-            chips[i].setBackground(Ui.round(this, sel ? Ui.ACCENT : Ui.CHIP, 12));
+            chips[i].setBackground(Ui.chipBg(this, sel, 14));
             chips[i].setTextColor(sel ? 0xFFFFFFFF : Ui.SUB);
         }
     }
@@ -858,7 +1120,7 @@ public class MainActivity extends Activity {
     private void paintChipsIdx(TextView[] chips, int selectedIdx) {
         for (int i = 0; i < chips.length; i++) {
             boolean sel = i == selectedIdx;
-            chips[i].setBackground(Ui.round(this, sel ? Ui.ACCENT : Ui.CHIP, 12));
+            chips[i].setBackground(Ui.chipBg(this, sel, 14));
             chips[i].setTextColor(sel ? 0xFFFFFFFF : Ui.SUB);
         }
     }
@@ -1245,6 +1507,7 @@ public class MainActivity extends Activity {
         lastCharging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
         renderTemp();
         renderLevel();
+        renderSmart();
     }
 
     private void renderTemp() {
@@ -1279,7 +1542,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {
-            return "1.02";
+            return "1.50";
         }
     }
 
@@ -1360,35 +1623,72 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void infoRow(LinearLayout card, String k, String v) {
+        LinearLayout r = Ui.row(this);
+        r.setPadding(0, Ui.dp(this, 9), 0, Ui.dp(this, 9));
+        r.addView(Ui.text(this, k, 14, Ui.SUB, false), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView val = Ui.text(this, v, 14, Ui.TEXT, true);
+        val.setGravity(Gravity.END);
+        r.addView(val, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.4f));
+        card.addView(r);
+    }
+
+    /** About page in the style of HyperOS "About phone": a moving gradient banner, then a list of facts. */
     private View buildAbout() {
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        ScrollView sv = new ScrollView(this);
+        sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 110));
+        sv.addView(col);
 
-        LinearLayout mid = new LinearLayout(this);
-        mid.setOrientation(LinearLayout.VERTICAL);
-        mid.setGravity(Gravity.CENTER);
-        mid.setPadding(Ui.dp(this, 32), 0, Ui.dp(this, 32), 0);
-        root.addView(mid, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        mid.addView(new LogoView(this), new LinearLayout.LayoutParams(Ui.dp(this, 200), Ui.dp(this, 120)));
-
-        TextView name = Ui.text(this, "HyperFPS", 28, Ui.TEXT, true);
-        name.setGravity(Gravity.CENTER);
-        name.setPadding(0, Ui.dp(this, 18), 0, 0);
-        mid.addView(name);
-
-        TextView ver = Ui.text(this, "Version " + currentVersion(), 13, Ui.SUB, false);
-        ver.setGravity(Gravity.CENTER);
-        ver.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 12));
-        mid.addView(ver);
+        // hero banner: flowing aurora that reacts to touch
+        FrameLayout hero = new FrameLayout(this);
+        AuroraView heroBg = new AuroraView(this, true);
+        hero.addView(heroBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        LinearLayout hc = new LinearLayout(this);
+        hc.setOrientation(LinearLayout.VERTICAL);
+        hc.setGravity(Gravity.CENTER);
+        hc.setClickable(false);
+        LogoView logo = new LogoView(this);
+        logo.setHyperColor(0xFFFFFFFF);
+        hc.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 120)));
+        TextView ver = Ui.text(this, "Version " + currentVersion(), 14, 0xFFFFFFFF, true);
+        ver.setPadding(Ui.dp(this, 14), Ui.dp(this, 5), Ui.dp(this, 14), Ui.dp(this, 5));
+        ver.setBackground(Ui.round(this, 0x33FFFFFF, 14));
+        hc.addView(ver);
+        TextView tag = Ui.text(this, "Touch the banner", 11, 0xAAFFFFFF, false);
+        tag.setPadding(0, Ui.dp(this, 8), 0, 0);
+        hc.addView(tag);
+        hero.addView(hc, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        col.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 230)));
+        // the logo floats gently
+        android.animation.ObjectAnimator bob = android.animation.ObjectAnimator.ofFloat(
+                logo, View.TRANSLATION_Y, -Ui.dp(this, 5), Ui.dp(this, 5));
+        bob.setDuration(2600);
+        bob.setRepeatCount(android.animation.ValueAnimator.INFINITE);
+        bob.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+        bob.setInterpolator(new android.view.animation.AccelerateDecelerateInterpolator());
+        bob.start();
 
         TextView desc = Ui.text(this,
-                "Per-app FPS unlocker for HyperOS, with thermal protection and device spoofing.",
+                "Per-app FPS unlocker for HyperOS, with thermal protection, device spoofing and game tools.",
                 14, Ui.SUB, false);
         desc.setGravity(Gravity.CENTER);
-        desc.setPadding(0, 0, 0, Ui.dp(this, 20));
-        mid.addView(desc);
+        desc.setPadding(Ui.dp(this, 8), Ui.dp(this, 14), Ui.dp(this, 8), Ui.dp(this, 14));
+        col.addView(desc);
+
+        // facts, like About phone
+        LinearLayout info = Ui.card(this);
+        infoRow(info, "Version", currentVersion());
+        infoRow(info, "Module", moduleOk ? "Active" : "Not active");
+        infoRow(info, "Device", Build.MANUFACTURER + " " + Build.MODEL);
+        infoRow(info, "Android", Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ")");
+        if (!osLabel.isEmpty()) infoRow(info, "HyperOS", osLabel);
+        if (!managerLabel.isEmpty()) infoRow(info, "Root", managerLabel);
+        col.addView(info);
 
         Button tg = Ui.button(this, "Telegram", true);
         tg.setOnClickListener(v -> {
@@ -1398,28 +1698,29 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "Can't open link", Toast.LENGTH_SHORT).show();
             }
         });
-        mid.addView(tg, new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 48)));
+        col.addView(tg);
+
+        Button wn = Ui.button(this, "What's new", false);
+        wn.setOnClickListener(v -> openSub(WhatsNew.build(this, currentVersion(), this::closeSub)));
+        col.addView(wn);
 
         final TextView upd = Ui.text(this, "", 13, Ui.SUB, false);
         upd.setGravity(Gravity.CENTER);
-        upd.setPadding(0, Ui.dp(this, 6), 0, 0);
+        upd.setPadding(0, Ui.dp(this, 6), 0, Ui.dp(this, 2));
         Button chk = Ui.button(this, "Check for updates", false);
         chk.setOnClickListener(v -> checkUpdate(upd));
-        mid.addView(chk, new LinearLayout.LayoutParams(Ui.dp(this, 220), Ui.dp(this, 48)));
-        mid.addView(upd);
+        col.addView(chk);
+        col.addView(upd);
 
         TextView madeIn = Ui.text(this, "Made in AskzzNote15", 13, Ui.SUB, false);
         madeIn.setGravity(Gravity.CENTER);
-        madeIn.setPadding(0, 0, 0, Ui.dp(this, 2));
-        root.addView(madeIn, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        madeIn.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 2));
+        col.addView(madeIn);
 
         TextView made = Ui.text(this, "Made with Claude", 13, Ui.SUB, false);
         made.setGravity(Gravity.CENTER);
-        made.setPadding(0, 0, 0, Ui.dp(this, 20));
-        root.addView(made, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        col.addView(made);
 
-        return root;
+        return sv;
     }
 }
