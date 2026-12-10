@@ -143,7 +143,7 @@ public class AppsPage extends LinearLayout {
 
         ListView list = new ListView(act);
         list.setDivider(null);
-        list.setPadding(Ui.dp(act, 16), 0, Ui.dp(act, 16), Ui.dp(act, 100));
+        list.setPadding(Ui.dp(act, 16), 0, Ui.dp(act, 16), Ui.bottomPad(act));
         list.setClipToPadding(false);
         adapter = new AppAdapter();
         list.setAdapter(adapter);

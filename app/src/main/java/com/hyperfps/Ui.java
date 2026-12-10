@@ -45,6 +45,8 @@ final class Ui {
     static int WARN = 0xFFFFB84D;
     static int WARN_BG = 0x33FFB84D;
     static boolean light = false;
+    /** Liquid glass style (off = the classic solid look). Stored in the "app" prefs as "glass". */
+    static boolean glassOn = false;
 
     /** Theme choice lives in the "app" prefs: 0 = system, 1 = dark, 2 = light. */
     @SuppressWarnings("deprecation")
@@ -53,7 +55,20 @@ final class Ui {
         boolean night = (a.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
         light = mode == 2 || (mode == 0 && !night);
-        if (light) {
+        glassOn = Store.app(a).getBoolean("glass", false);
+        if (!glassOn) {
+            if (light) {
+                BG = 0xFFF4F6FA; CARD = 0xFFFFFFFF; CHIP = 0xFFE6E9F0; ACCENT = 0xFF3D6FF0;
+                TEXT = 0xFF14171C; SUB = 0xFF5F6670; OK = 0xFF1E9E5A; BAD = 0xFFD64545;
+                WARN = 0xFFB86E00; WARN_BG = 0xFFFFF1D6;
+            } else {
+                BG = 0xFF0E1116; CARD = 0xFF171B22; CHIP = 0xFF222833; ACCENT = 0xFF5B8CFF;
+                TEXT = 0xFFE8EAED; SUB = 0xFF9AA0A6; OK = 0xFF4CD08A; BAD = 0xFFFF6B6B;
+                WARN = 0xFFFFB84D; WARN_BG = 0xFF3A2E14;
+            }
+            GLASS_TOP = CARD;
+            GLASS_BOT = CARD;
+        } else if (light) {
             BG = 0xFFEAF0FB; CARD = 0xFFFFFFFF; GLASS_TOP = 0xCCFFFFFF; GLASS_BOT = 0x8CFFFFFF;
             CHIP = 0x2A5B6B8C; ACCENT = 0xFF3D6FF0;
             TEXT = 0xFF14171C; SUB = 0xFF566070; OK = 0xFF1E9E5A; BAD = 0xFFD64545;
@@ -70,6 +85,11 @@ final class Ui {
         w.setNavigationBarColor(BG);
         int flags = light ? (View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) : 0;
         w.getDecorView().setSystemUiVisibility(flags);
+    }
+
+    /** Space the floating / bottom navigation bar needs at the end of a page. */
+    static int bottomPad(Context c) {
+        return dp(c, glassOn ? 110 : 84);
     }
 
     static int dp(Context c, int v) {
@@ -102,16 +122,19 @@ final class Ui {
 
     /** Standard glass panel in the current theme. */
     static Drawable glass(Context c, int radiusDp) {
+        if (!glassOn) return round(c, CARD, Math.min(radiusDp, 18));
         return new GlassDrawable(c, radiusDp, GLASS_TOP, GLASS_BOT, light);
     }
 
     /** Accent glass, used for primary buttons and the selected tab. */
     static Drawable accentGlass(Context c, int radiusDp) {
+        if (!glassOn) return round(c, ACCENT, radiusDp);
         return new GlassDrawable(c, radiusDp, lighten(ACCENT, 0.18f), ACCENT, false);
     }
 
     /** Chip background: accent glass when selected, soft glass otherwise. */
     static Drawable chipBg(Context c, boolean selected, int radiusDp) {
+        if (!glassOn) return round(c, selected ? ACCENT : CHIP, 12);
         if (selected) return accentGlass(c, radiusDp);
         GradientDrawable g = round(c, CHIP, radiusDp);
         g.setStroke(Math.max(1, dp(c, 1) / 2), light ? 0x33FFFFFF : 0x22FFFFFF);
@@ -120,6 +143,7 @@ final class Ui {
 
     /** Input field background. */
     static Drawable input(Context c) {
+        if (!glassOn) return round(c, CHIP, 12);
         GradientDrawable g = round(c, CHIP, 14);
         g.setStroke(Math.max(1, dp(c, 1) / 2), light ? 0x55FFFFFF : 0x26FFFFFF);
         return g;
@@ -182,7 +206,7 @@ final class Ui {
     /** Circular glass icon button (top bar, back buttons). */
     static FrameLayout iconButton(Context c, int res, int tint, int sizeDp) {
         FrameLayout f = new FrameLayout(c);
-        f.setBackground(new GlassDrawable(c, 40, GLASS_TOP, GLASS_BOT, light));
+        f.setBackground(glass(c, 40));
         f.addView(icon(c, res, tint, 22), new FrameLayout.LayoutParams(dp(c, 22), dp(c, 22), Gravity.CENTER));
         f.setLayoutParams(new LinearLayout.LayoutParams(dp(c, sizeDp), dp(c, sizeDp)));
         press(f);

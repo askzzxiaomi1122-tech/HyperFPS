@@ -38,6 +38,7 @@ final class LensNav extends FrameLayout {
     private final ImageView[] baseIc;
     private final TextView[] baseTx;
     private final Drawable bar;
+    private final boolean flat;
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint rim2 = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -65,14 +66,16 @@ final class LensNav extends FrameLayout {
     LensNav(Context c, int[] icons, String[] labels) {
         super(c);
         n = icons.length;
+        flat = !Ui.glassOn;
         padSide = Ui.dp(c, 6);
-        barInset = Ui.dp(c, 8);
+        barInset = flat ? 0 : Ui.dp(c, 8);
         slop = ViewConfiguration.get(c).getScaledTouchSlop();
         setWillNotDraw(false);
         setClipChildren(false);
 
-        bar = new GlassDrawable(c, 34, Ui.light ? 0xE6FFFFFF : 0xB0141A2A,
-                Ui.light ? 0xB3FFFFFF : 0x88101524, Ui.light);
+        bar = flat ? Ui.round(c, Ui.CARD, 0)
+                : new GlassDrawable(c, 34, Ui.light ? 0xE6FFFFFF : 0xB0141A2A,
+                        Ui.light ? 0xB3FFFFFF : 0x88101524, Ui.light);
 
         base = new LinearLayout(c);
         copy = new LinearLayout(c);
@@ -218,10 +221,10 @@ final class LensNav extends FrameLayout {
                 downX = e.getX();
                 dragging = false;
                 dragOffset = e.getX() - (lensX + lw / 2f);
-                animateGrow(1f);
+                if (!flat) animateGrow(1f);
                 return true;
             case MotionEvent.ACTION_MOVE:
-                if (!dragging && Math.abs(e.getX() - downX) > slop) {
+                if (!flat && !dragging && Math.abs(e.getX() - downX) > slop) {
                     dragging = true;
                     if (moveAnim != null) moveAnim.cancel();
                     dragOffset = 0f;
@@ -236,7 +239,7 @@ final class LensNav extends FrameLayout {
                 return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                animateGrow(0f);
+                if (!flat) animateGrow(0f);
                 int idx;
                 if (dragging) {
                     idx = Math.round((lensX - padSide) / itemW());
@@ -269,7 +272,7 @@ final class LensNav extends FrameLayout {
     @Override
     protected void dispatchDraw(Canvas canvas) {
         super.dispatchDraw(canvas);
-        if (!placed || getWidth() == 0) return;
+        if (flat || !placed || getWidth() == 0) return;
         drawLens(canvas);
     }
 

@@ -122,9 +122,11 @@ public class MainActivity extends Activity {
 
         FrameLayout rootFrame = new FrameLayout(this);
         rootFrame.setBackgroundColor(Ui.BG);
-        aurora = new AuroraView(this, false);
-        rootFrame.addView(aurora, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (Ui.glassOn) {
+            aurora = new AuroraView(this, false);
+            rootFrame.addView(aurora, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         host = new FrameLayout(this);
         rootFrame.addView(host, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -424,8 +426,8 @@ public class MainActivity extends Activity {
         navBar.setListener(idx -> selectTab(idx));
         navBar.setElevation(Ui.dp(this, 4));
         FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 78), Gravity.BOTTOM);
-        np.setMargins(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 6));
+                ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, Ui.glassOn ? 78 : 64), Gravity.BOTTOM);
+        if (Ui.glassOn) np.setMargins(Ui.dp(this, 20), 0, Ui.dp(this, 20), Ui.dp(this, 6));
         mainShell.addView(navBar, np);
 
         // hide the floating bar while the keyboard is open
@@ -487,13 +489,15 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 110));
+        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.bottomPad(this));
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         sv.addView(col);
 
         // pending reboot banner
         pendingBanner = Ui.card(this);
-        pendingBanner.setBackground(new GlassDrawable(this, 22, Ui.WARN_BG, (Ui.WARN_BG & 0x00FFFFFF) | 0x14000000, Ui.light));
+        pendingBanner.setBackground(Ui.glassOn
+                ? new GlassDrawable(this, 22, Ui.WARN_BG, (Ui.WARN_BG & 0x00FFFFFF) | 0x14000000, Ui.light)
+                : Ui.round(this, Ui.WARN_BG, 16));
         pendingBanner.addView(Ui.text(this, "Settings changed", 15, Ui.WARN, true));
         TextView pbText = Ui.text(this, "Soft reboot to apply the new settings.", 13, Ui.TEXT, false);
         pbText.setPadding(0, 0, 0, Ui.dp(this, 8));
@@ -892,6 +896,30 @@ public class MainActivity extends Activity {
         }
         paintChipsIdx(apChips, curTheme);
         ap.addView(apRow);
+
+        TextView stSub = Ui.text(this, "Style", 13, Ui.SUB, false);
+        stSub.setPadding(0, Ui.dp(this, 14), 0, Ui.dp(this, 10));
+        ap.addView(stSub);
+        LinearLayout stRow = new LinearLayout(this);
+        stRow.setOrientation(LinearLayout.HORIZONTAL);
+        String[] stNames = {"Classic", "Liquid glass"};
+        final TextView[] stChips = new TextView[stNames.length];
+        for (int i = 0; i < stNames.length; i++) {
+            final int idx = i;
+            TextView chip = Ui.text(this, stNames[i], 13, Ui.SUB, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            cp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
+            chip.setOnClickListener(v -> {
+                app.edit().putBoolean("glass", idx == 1).commit();
+                recreate();
+            });
+            stChips[i] = chip;
+            stRow.addView(chip, cp);
+        }
+        paintChipsIdx(stChips, Ui.glassOn ? 1 : 0);
+        ap.addView(stRow);
         col.addView(ap);
 
         return sv;
@@ -1479,7 +1507,7 @@ public class MainActivity extends Activity {
         try {
             return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
         } catch (Throwable ignored) {
-            return "1.50";
+            return "1.51";
         }
     }
 
@@ -1576,7 +1604,7 @@ public class MainActivity extends Activity {
         sv.setOverScrollMode(View.OVER_SCROLL_NEVER);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.dp(this, 110));
+        col.setPadding(Ui.dp(this, 16), Ui.dp(this, 4), Ui.dp(this, 16), Ui.bottomPad(this));
         sv.addView(col);
 
         // hero banner: flowing aurora that reacts to touch

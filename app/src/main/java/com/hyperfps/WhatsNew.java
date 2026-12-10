@@ -21,10 +21,11 @@ final class WhatsNew {
             R.drawable.ic_sparkle, R.drawable.ic_game, R.drawable.ic_bolt, R.drawable.ic_check
     };
     private static final String[] TITLES = {
-            "Liquid glass", "Game tools", "Smarter by itself", "Diagnostics"
+            "New look", "Game tools", "Smarter by itself", "Diagnostics"
     };
     private static final String[][] BULLETS = {
-            {"A new glass look across Home, Hook Apps and About",
+            {"Pick your style in Home > Appearance: Classic (default) or Liquid glass",
+                    "A new glass look across Home, Hook Apps and About",
                     "A living aurora background that drifts and follows your touch",
                     "A floating glass navigation bar with spring animations",
                     "An animated HyperOS style banner in About"},

@@ -1,9 +1,10 @@
-# HyperFPS (LSPosed) v1.50
+# HyperFPS (LSPosed) v1.51
 
 Per-app FPS unlocker for Xiaomi HyperOS, with an in-app UI.
 
-## New in 1.50
+## New in 1.50 / 1.51 (1.51: Classic style is the default, Liquid glass is optional; fixes)
 
+- Style option (Home > Appearance): Classic (default, solid dark) or Liquid glass. The animated About banner is always on.
 - Liquid glass UI: glass cards, floating glass nav bar, animated aurora background that follows your touch (a glass look over soft moving gradients, not a real backdrop blur)
 - About page styled like HyperOS "About phone": flowing gradient banner that moves by itself and reacts to touch, plus a facts list
 - "What's new" pages shown once after an update (also from About)
